@@ -24,6 +24,8 @@ export function security({ plane, redis, db }) {
     if (!z.uuid().safeParse(session).success || !token.safeParse(secret).success || rest.length) {
       throw new Failure(401, 'session_required');
     }
+    const expected = request.headers['x-razrednik-session'];
+    if (expected !== undefined && expected !== session) throw new Failure(401,'session_required');
     return [session, secret];
   }
   async function rate(name, identifier, limit, seconds = 60) {
@@ -66,8 +68,15 @@ export function security({ plane, redis, db }) {
     const pool = credential ? (useStandby ? db.authStandby : db.auth) : (useStandby ? db.standby : db.main);
     return transaction(pool, async client => {
       if (useStandby) await standby(client);
-      if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
-      else await client.query('select app.begin_request($1,$2)', keys);
+      try {
+        if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
+        else await client.query('select app.begin_request($1,$2)', keys);
+      } catch (error) {
+        if (!useStandby || error.code !== '28000') throw error;
+        await transaction(db.auth, primary =>
+          primary.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]), true);
+        throw new Failure(503,'standby_not_current');
+      }
       const { rows:[identity] } = await client.query('select app.current_user() as user_id,app.request_device() as device_id');
       await identityRate(identity);
       if (plane === 'staff' && !credential) {

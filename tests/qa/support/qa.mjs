@@ -254,7 +254,7 @@ export const outbox = page => page.evaluate(async () => {
   try {
     return await new Promise((ok,fail) => {
       const read = db.transaction('outbox').objectStore('outbox').getAll();
-      read.onsuccess = () => ok(read.result.sort((a,b) => a.seq-b.seq).map(({ id,seq,status,reason,payload }) => ({ id,seq,status,reason,payload })));
+      read.onsuccess = () => ok(read.result.sort((a,b) => a.seq-b.seq).map(({ id,device,seq,status,reason,payload }) => ({ id,device,seq,status,reason,payload })));
       read.onerror = () => fail(read.error);
     });
   } finally { db.close(); }
@@ -296,11 +296,6 @@ export async function scan(page,screen) {
   expect(summary,'axe violations on ' + screen).toEqual([]);
 }
 
-// TC-01: an initial parent read can reach the standby before the new session.
-export const KNOWN_CONSOLE = [
-  /status of 401 \(Unauthorized\) @ \/papi\/v1\/(children|notification-prefs)/,
-];
-
 export const test = base.extend({
   // Every test fails on a console error, an uncaught page error or a 5xx response,
   // unless the case explicitly allows an expected one (offline, stopped server, 401 ...).
@@ -324,7 +319,7 @@ export const test = base.extend({
     const guard = {
       allow:(...patterns) => { allowed.push(...patterns); },
       watchContext,
-      problems:() => problems.filter(problem => ![...allowed,...KNOWN_CONSOLE].some(pattern => pattern.test(problem))),
+      problems:() => problems.filter(problem => !allowed.some(pattern => pattern.test(problem))),
     };
     await use(guard);
     // Evidence for the bug report: what the screen looked like at the end of a case that reproduces a bug.

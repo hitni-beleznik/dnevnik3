@@ -173,11 +173,7 @@ export function syncRoutes(app, prefix, { security, db }) {
       try {
         return await transaction(db.sync, async client => {
           if (!rateChecked) {
-            const { rows:[identity] } = await client.query('select * from app.sync_rate_identity($1,$2)',keys)
-              .catch(error => {
-                if (error.code === '28000') return { rows:[] };
-                throw error;
-              });
+            const { rows:[identity] } = await client.query('select * from app.sync_rate_identity($1,$2)',keys);
             if (identity) await security.identityRate(identity);
             rateChecked = true;
           }

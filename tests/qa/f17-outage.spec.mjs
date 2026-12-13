@@ -1,6 +1,6 @@
 // F17 — Working through an outage: the server or the network is down, entries queue on the device
 // (signed), and sync exactly once when the connection returns (S43).
-import { test,expect,origin,OFFLINE_NOISE,status,seedTeacher,makeSession,seedLesson,teacherSession,openLesson,openCard,openSync,saveLesson,addGrade,
+import { test,expect,origin,OFFLINE_NOISE,status,seedTeacher,makeSession,seedLesson,teacherSession,authenticator,staffSignIn,openLesson,openCard,openSync,saveLesson,addGrade,
   expectOutbox,outbox,storedAccount,lessonsFor,gradesFor,sql,one,today,shiftDate,scan,expectNoSideScroll,tabTo,auditOk,stopStaffApi,startStaffApi } from './support/qa.mjs';
 
 const PUPIL = 'Ђорђе Џајић';
@@ -174,26 +174,44 @@ test.describe('F17 outage',() => {
     expect(lessonsFor(data.assignment)).toHaveLength(1);
   });
 
-  test('F17-E11 a second teacher on the same browser profile is refused and the first teacher\'s queue is untouched',async ({ page,context,mobile,guard }) => {
-    // One browser profile per teacher is a declared M1 limit (docs/operations.md); this case pins the behaviour.
+  test('F17-E11 teachers share a browser profile with separate signing keys, data and outboxes',async ({ page,context,mobile,guard }) => {
     guard.allow(...OUTAGE,status(401));
-    const first = await teacherSession(context,page);
+    const first = seedTeacher();
+    const { cdp,authenticatorId } = await authenticator(context,page);
+    await staffSignIn(page,first.setup);
+    const firstAccount = await storedAccount(page);
+    const { credentials:[firstCredential] } = await cdp.send('WebAuthn.getCredentials',{ authenticatorId });
+    await context.route('**/api/v1/sync/push',route => route.abort());
     await context.setOffline(true);
     await saveLesson(page,{ topic:'Ред чекања прве наставнице',mobile });
     await context.setOffline(false);
-    await page.route('**/api/v1/sync/push',route => route.abort());
-    await page.getByRole('button',{ name:'Безбедност' }).click();
-    await page.unroute('**/api/v1/sync/push');
+    const olderTab = await context.newPage();
+    await olderTab.goto(origin);
+    await expect(olderTab.getByRole('heading',{ name:first.label })).toBeVisible();
+
     const second = seedTeacher({ place:first });
-    await page.goto(origin + '/#setup=' + second.setup);
-    await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
+    await staffSignIn(page,second.setup);
+    const secondAccount = await storedAccount(page);
+    expect(secondAccount.device).not.toBe(firstAccount.device);
+    await expect(page.getByRole('heading',{ name:second.label })).toBeVisible();
+    await expect(page.getByRole('heading',{ name:first.label })).toHaveCount(0);
+    await expect(olderTab.getByRole('heading',{ name:'Пријава' })).toBeVisible();
+    await openSync(page);
+    await expect(page.getByText('Нема уноса за синхронизацију.')).toBeVisible();
+    expect((await outbox(page)).map(op => [op.device,op.status])).toEqual([[firstAccount.device,'pending']]);
+    expect(lessonsFor(first.assignment)).toEqual([]);
+
+    await page.getByRole('button',{ name:'Безбедност' }).click();
+    await page.getByRole('button',{ name:'Одјави се' }).click();
+    await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
+    const { credentials } = await cdp.send('WebAuthn.getCredentials',{ authenticatorId });
+    const secondCredential = credentials.find(credential => credential.credentialId !== firstCredential.credentialId);
+    await cdp.send('WebAuthn.removeCredential',{ authenticatorId,credentialId:secondCredential.credentialId });
+    await context.unroute('**/api/v1/sync/push');
     await page.getByRole('button',{ name:'Пријави ме' }).click();
-    await expect(page.getByRole('status')).toContainText('Пријава није успела.');
-    await expect(page.getByRole('heading',{ name:second.label })).toHaveCount(0);
-    expect(one('select count(*)::int as total from sessions where user_id=$1',[second.teacher]).total).toBe(0);
-    await page.goto(origin + '/');
     await expect(page.getByRole('heading',{ name:first.label })).toBeVisible();
-    await expectOutbox(page,['applied'],30000);
+    expect((await storedAccount(page)).device).toBe(firstAccount.device);
+    await expectOutbox(page,['applied']);
     expect(lessonsFor(first.assignment)).toMatchObject([{ topic:'Ред чекања прве наставнице' }]);
     expect(lessonsFor(second.assignment)).toEqual([]);
   });
@@ -282,7 +300,7 @@ test.describe('F17 outage',() => {
     const queued = (await page.evaluate(async () => {
       const db = await new Promise((ok,fail) => { const open = indexedDB.open('dnevnik-register-v1'); open.onsuccess = () => ok(open.result); open.onerror = () => fail(open.error); });
       return new Promise((ok,fail) => { const read = db.transaction('outbox').objectStore('outbox').getAll(); read.onsuccess = () => ok(read.result); read.onerror = () => fail(read.error); });
-    })).map(({ status:_status,reason:_reason,assignment:_assignment,...op }) => op);
+    })).map(({ id,school,year,device,seq,time,payload,signature }) => ({ id,school,year,device,seq,time,payload,signature }));
     const colleague = makeSession(seedTeacher({ place:data }).teacher,'staff');
     const replay = await request.post(origin + '/api/v1/sync/push',{ headers:{ origin,cookie:colleague.cookie },data:{ operations:queued } });
     expect([401,403,409]).toContain(replay.status());

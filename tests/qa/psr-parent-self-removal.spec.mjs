@@ -7,6 +7,7 @@ const CHILD = 'Ђорђе Џајић';
 const left = (parent,child) => one(`select
   (select count(*)::int from guardians where user_id=$1) as guardians,
   (select count(*)::int from memberships where user_id=$1) as memberships,
+  (select count(*)::int from app.verified_addresses where user_id=$1) as addresses,
   (select count(*)::int from devices where user_id=$1) as devices,
   (select count(*)::int from sessions where user_id=$1) as sessions,
   (select count(*)::int from webauthn_credentials where user_id=$1) as passkeys,
@@ -18,7 +19,7 @@ const left = (parent,child) => one(`select
   (select count(*)::int from students where id=$2) as pupils,
   (select count(*)::int from grades where student_id=$2 and deleted_at is null) as grades,
   (select count(*)::int from absences where student_id=$2 and deleted_at is null) as absences`,[parent,child]);
-const GONE = { guardians:0,memberships:0,devices:0,sessions:0,passkeys:0,push:0,prefs:0,notifications:0,messages:0,name:'Уклоњен налог' };
+const GONE = { guardians:0,memberships:0,addresses:0,devices:0,sessions:0,passkeys:0,push:0,prefs:0,notifications:0,messages:0,name:'Уклоњен налог' };
 const KEPT = { pupils:1,grades:1,absences:1 };
 
 async function family(context,page,request,{ extras = false } = {}) {
@@ -275,7 +276,7 @@ test.describe('PSR parent self-removal',() => {
     await page.goto(parentOrigin + '/?plane=parent#invite=' + data.guardian.invite);
     await page.getByRole('button',{ name:'Пријави ме' }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
-    const again = seedGuardian(data.child,{ parent:data.guardian.parent,email:data.guardian.email });
+    const again = seedGuardian(data.child,{ email:data.guardian.email });
     await page.goto('about:blank');
     await parentSignIn(page,again.invite,CHILD);
     await expect(page.getByLabel(/^Оцена 5, /).filter({ visible:true })).toHaveCount(1);

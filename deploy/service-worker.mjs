@@ -6,6 +6,9 @@ const assets = ['/','/mark.svg','/icon-192.png','/icon-512.png','/maskable.png',
 for (const file of await readdir(new URL('_next/static/',root),{ recursive:true })) {
   if (/\.(css|js)$/.test(file)) assets.push('/_next/static/' + file);
 }
+for (const font of await readdir(new URL('fonts/',root))) {
+  if (font.endsWith('.woff2')) assets.push('/fonts/' + font);
+}
 assets.sort();
 const version = createHash('sha256');
 for (const asset of assets) version.update(await readFile(new URL(asset === '/' ? 'index.html' : asset.slice(1),root)));

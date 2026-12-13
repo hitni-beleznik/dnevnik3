@@ -1,5 +1,8 @@
 import pg from 'pg';
 
+// PostgreSQL date values describe a calendar day without a time zone.
+pg.types.setTypeParser(1082, value => value);
+
 export function pool(url, max = 6) {
   const instance = new pg.Pool({ connectionString: url, max, connectionTimeoutMillis: 2500 });
   instance.on('error', () => console.error('database_idle_connection_error'));

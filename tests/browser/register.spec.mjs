@@ -119,7 +119,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
     });
     const response = await fetch('/api/v1/sync/push',{
       method:'POST',headers:{ 'content-type':'application/json' },
-      body:JSON.stringify({ operations:rows.sort((a,b)=>a.seq-b.seq).map(({ status,reason,assignment,...op })=>op) }),
+      body:JSON.stringify({ operations:rows.sort((a,b)=>a.seq-b.seq).map(({ id,school,year,device,seq,time,payload,signature })=>({ id,school,year,device,seq,time,payload,signature })) }),
     });
     return (await response.json()).results.map(op=>op.status);
   })).resolves.toEqual(['applied','applied']);

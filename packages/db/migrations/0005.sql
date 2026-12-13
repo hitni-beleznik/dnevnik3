@@ -12,9 +12,12 @@ grant execute on function app.current_user(),app.request_device() to api_staff,a
 
 create function app.sync_rate_identity(p_session uuid,p_token text)
 returns table(user_id uuid,device_id uuid)
-language sql stable security definer set search_path=pg_catalog,public,app,pg_temp as $$
-  select s.user_id,s.device_id from app.authenticated_session(p_session,p_token,'staff') s
-$$;
+language plpgsql stable security definer set search_path=pg_catalog,public,app,pg_temp as $$
+begin
+  return query select s.user_id,s.device_id from app.authenticated_session(p_session,p_token,'staff') s;
+exception when invalid_authorization_specification then
+  return;
+end $$;
 revoke all on function app.sync_rate_identity(uuid,text) from public;
 grant execute on function app.sync_rate_identity(uuid,text) to svc_sync;
 commit;

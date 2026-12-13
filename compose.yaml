@@ -108,6 +108,7 @@ services:
     command: ["node", "apps/api/main.mjs"]
     environment:
       <<: *base
+      TZ: ${API_TZ:-UTC}
       PLANE: staff
       STAFF_DB: postgres://api_staff:demo-staff@pgbouncer:6432/primary
       SYNC_DB: postgres://svc_sync:demo-sync@pgbouncer:6432/primary
@@ -119,6 +120,7 @@ services:
     environment:
       <<: *base
       STANDBY_REPLAY_BUDGET_BYTES: ${STANDBY_REPLAY_BUDGET_BYTES:-1048576}
+      TZ: ${API_TZ:-UTC}
       PLANE: parent
       PARENT_DB: postgres://api_parent:demo-parent@pgbouncer:6432/primary
       AUTH_STANDBY_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/standby
@@ -148,7 +150,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_SECURE: ${SMTP_SECURE:-0}
       SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-0}
-      MAIL_PER_SCHOOL_HOUR: ${MAIL_PER_SCHOOL_HOUR:-60}
+      MAIL_PER_SCHOOL_HOUR: ${MAIL_PER_SCHOOL_HOUR:-600}
+      MAIL_PER_SCHOOL_BURST: ${MAIL_PER_SCHOOL_BURST:-900}
       QUEUE_DB: postgres://queue_worker:demo-queue@pg-primary/postgres
     volumes:
       - attestations:/attestations

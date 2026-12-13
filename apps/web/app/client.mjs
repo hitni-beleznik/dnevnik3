@@ -1,11 +1,18 @@
 import { startAuthentication,startRegistration } from '@simplewebauthn/browser';
+import { uuid } from '../../../packages/domain/write.mjs';
 import { fromBase64url, sign } from '../../../packages/sync/signature.mjs';
 import { deviceFor,saved,save,operations,db } from './local.mjs';
 
-export async function api(plane,path,{ method='GET',body }={}) {
+let staffSession;
+export function bindStaffSession(session) { staffSession = session; }
+
+export async function api(plane,path,{ method='GET',body,session=staffSession }={}) {
+  const headers = {};
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (plane === 'staff' && session) headers['x-razrednik-session'] = session;
   const response = await fetch((plane === 'staff' ? '/api/v1' : '/papi/v1') + path,{
-    method,credentials:'same-origin',cache:'no-store',
-    ...(body === undefined ? {} : { headers:{ 'content-type':'application/json' },body:JSON.stringify(body) }),
+    method,credentials:'same-origin',cache:'no-store',headers,
+    ...(body === undefined ? {} : { body:JSON.stringify(body) }),
     signal:AbortSignal.timeout(9000),
   });
   const result = await response.json();
@@ -14,32 +21,38 @@ export async function api(plane,path,{ method='GET',body }={}) {
 }
 
 export async function login(plane,link,invite) {
-  const device = await deviceFor(plane);
   const challenge = await api(plane,'/auth/passkey/options',{ method:'POST',body:{ link,invite } });
   const start = challenge.mode === 'registration' ? startRegistration : startAuthentication;
   const response = await start({ optionsJSON:challenge.options });
+  const handle = challenge.mode === 'registration' ? challenge.options.user.id : response.response.userHandle;
+  const user = plane === 'staff' ? uuid.parse(new TextDecoder().decode(fromBase64url(handle))) : undefined;
+  const device = await deviceFor(plane,user);
   const account = await api(plane,'/auth/passkey/verify',{ method:'POST',body:{
     attempt:challenge.attempt,response,invite,device:device.id,publicKey:device.publicKey,
     deviceProof:await sign(device.key,challenge.options.challenge),
     label:/Android|iPhone|Mobile/.test(navigator.userAgent) ? 'Телефон' : 'Рачунар',
   } });
-  await save('account:' + plane,account);
   if (plane === 'staff') await renewGrant(account);
+  await save('account:' + plane,account);
   return account;
 }
 
 export async function renewGrant(account) {
-  const device = await deviceFor('staff');
-  const grant = await api('staff','/devices',{ method:'POST',body:{ device:account.device,publicKey:device.publicKey } });
-  await save('grant:' + account.device,grant);
+  const device = await deviceFor('staff',account.user);
+  const grant = await api('staff','/devices',{
+    method:'POST',session:account.session,body:{ device:account.device,publicKey:device.publicKey },
+  });
+  const { issued } = JSON.parse(grant.grant);
+  await save('grant:' + account.device,{ ...grant,clockOffset:typeof issued === 'number' ? issued - Date.now() : 0 });
   await save('grantRenewed:' + account.device,Date.now());
 }
 export async function sync(account) {
   const device = account.device;
   const pending = (await operations(device)).filter(row => row.status === 'pending').slice(0,25);
   if (pending.length) {
-    const lines = pending.map(({ status,assignment,reason,skippedAbsences,absenceNames, ...op }) => op);
-    const { results } = await api('staff','/sync/push',{ method:'POST',body:{ operations:lines } });
+    const lines = pending.map(({ id,school,year,device,seq,time,payload,signature }) =>
+      ({ id,school,year,device,seq,time,payload,signature }));
+    const { results } = await api('staff','/sync/push',{ method:'POST',session:account.session,body:{ operations:lines } });
     await db.transaction('rw',db.outbox,async () => {
       for (const result of results) {
         const row = await db.outbox.get(result.id);
@@ -50,7 +63,7 @@ export async function sync(account) {
   const last = await saved('grantRenewed:' + device);
   if (Date.now() - (last ?? 0) > 86400000) await renewGrant(account);
   const previous = await saved('snapshot:' + account.user);
-  const snapshot = await api('staff','/sync/pull' + (previous?.cursor ? '?since=' + encodeURIComponent(previous.cursor) : ''));
+  const snapshot = await api('staff','/sync/pull' + (previous?.cursor ? '?since=' + encodeURIComponent(previous.cursor) : ''),{ session:account.session });
   if (snapshot.user !== account.user) throw Object.assign(new Error('session_required'),{ status:401 });
   if (snapshot.unchanged) return previous;
   await save('snapshot:' + account.user,snapshot);

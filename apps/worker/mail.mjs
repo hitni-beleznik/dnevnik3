@@ -28,8 +28,11 @@ export function mailTasks(db, deadLetter) {
     requireTLS:process.env.SMTP_REQUIRE_TLS !== '0',connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000,
     ...(process.env.SMTP_USER ? { auth:{ user:process.env.SMTP_USER,pass:process.env.SMTP_PASSWORD } } : {}),
   });
-  const maximum = Number(process.env.MAIL_PER_SCHOOL_HOUR ?? 60);
-  if (!Number.isSafeInteger(maximum) || maximum < 1) throw new Error('Invalid mail quota');
+  const hourly = Number(process.env.MAIL_PER_SCHOOL_HOUR ?? 600);
+  const burst = Number(process.env.MAIL_PER_SCHOOL_BURST ?? 900);
+  if (![hourly,burst].every(value => Number.isSafeInteger(value) && value >= 1 && value <= 1000000)) {
+    throw new Error('Invalid mail quota');
+  }
   async function sendNext() {
     return transaction(db, async client => {
       const { rows:[row] } = await client.query(`
@@ -38,15 +41,17 @@ export function mailTasks(db, deadLetter) {
           select 1 from app.deliverable_mail_links where dedupe=o.dedupe
         ))
         and not exists(select from jobs.mail_quota q where q.school_id=o.school_id
-          and q.started_at>now()-interval '1 hour' and q.count >= $1)
-        order by available_at,id for update skip locked limit 1`,[maximum]);
+          and jobs.mail_debt(q.count,q.started_at,$1,now())+1>$2)
+        order by case o.kind when 'recovery' then 0 when 'incident' then 0
+          when 'setup' then 1 when 'invite' then 1 else 2 end,
+          available_at,id for update skip locked limit 1`,[hourly,burst]);
       if (!row) return false;
       const quota = await client.query(`
         insert into jobs.mail_quota as q values($1,now(),1)
         on conflict(school_id) do update set
-          started_at=case when q.started_at<=now()-interval '1 hour' then now() else q.started_at end,
-          count=case when q.started_at<=now()-interval '1 hour' then 1 else q.count+1 end
-        where q.started_at<=now()-interval '1 hour' or q.count<$2`,[row.school_id,maximum]);
+          started_at=greatest(q.started_at,excluded.started_at),
+          count=jobs.mail_debt(q.count,q.started_at,$2,excluded.started_at)+1
+        where jobs.mail_debt(q.count,q.started_at,$2,excluded.started_at)+1<=$3`,[row.school_id,hourly,burst]);
       if (!quota.rowCount) return false;
       try {
         await transport.sendMail({ from:process.env.SMTP_FROM,to:row.recipient,

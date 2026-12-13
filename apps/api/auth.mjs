@@ -166,6 +166,20 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       if (plane === 'staff') await client.query('select app.queue_login_alert($1)', [session]);
       return { user, session, device: input.device, newDevice: !existing, expiresAt };
     });
+    if (plane === 'parent') {
+      // Let the first reads see the new session and guardian link together.
+      const deadline = performance.now() + 2500;
+      try {
+        do {
+          const { rows:[{ present }] } = await db.authStandby.query(
+            'select exists(select from sessions where id=$1) as present',[session]);
+          if (present) break;
+          await new Promise(resolve => setTimeout(resolve,50));
+        } while (performance.now() < deadline);
+      } catch {
+        // The committed session remains usable when standby reads recover.
+      }
+    }
     security.setCookie(reply, session, secret, seconds - 30);
     return result;
   });
@@ -227,7 +241,8 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       [session,input.device,Buffer.from(input.publicKey,'base64url')]);
     if (!device) throw signInFailed();
     await db.sync.query('select app.initialize_device_sync($1,$2,$3)', [device.id,session,secret]);
-    const grant = JSON.stringify({ device: device.id, user: device.user_id, expires: Date.now() + 7 * 86400000 });
+    const issued = Date.now();
+    const grant = JSON.stringify({ device:device.id,user:device.user_id,issued,expires:issued + 7 * 86400000 });
     return { grant, signature: sign('sha256', Buffer.from(grant), { key: grantKeys.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
       publicKey: grantKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url') };
   }, { credential: true, write: true }));

@@ -156,6 +156,8 @@ test.describe('F08 notifications',() => {
       await route.continue().catch(() => {});
     });
     await page.getByRole('checkbox',{ name:'Дневни преглед е-поштом' }).click();
+    await expect(page.getByRole('status')).toContainText('Чување подешавања е-поште…');
+    await expect(page.getByRole('checkbox',{ name:'Дневни преглед е-поштом' })).toBeDisabled();
     await expect(page.getByRole('checkbox',{ name:'Дневни преглед е-поштом' })).toBeChecked({ timeout:15000 });
     expect(prefs(data.guardian.parent).email_mode).toBe('daily');
   });

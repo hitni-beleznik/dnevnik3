@@ -1,9 +1,10 @@
 'use client';
 import { useCallback,useEffect,useRef,useState } from 'react';
+import { liveQuery } from 'dexie';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { api,currentPush,disablePush,login,subscribeToPush,sync } from './client.mjs';
-import { db,operations,queue,save,saved } from './local.mjs';
+import { api,bindStaffSession,currentPush,disablePush,login,renewGrant,subscribeToPush,sync } from './client.mjs';
+import { db,forgetAccount,operations,queue,save,saved } from './local.mjs';
 import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
 
@@ -38,7 +39,12 @@ export default function Register() {
   const [origins,setOrigins] = useState({});
   const [link,setLink] = useState('');
   const [ready,setReady] = useState(false);
-  const [account,setAccount] = useState();
+  const [account,setActiveAccount] = useState();
+  const activeAccount = useRef();
+  const setAccount = useCallback(next => {
+    activeAccount.current = next;
+    setActiveAccount(next);
+  },[]);
   const [snapshot,setSnapshot] = useState();
   const { route,navigate,back } = useNavigation();
   const { view,selected,studentId,grade } = route;
@@ -65,7 +71,7 @@ export default function Register() {
     function readLink() {
       const fragment = new URLSearchParams(location.hash.slice(1));
       const key = fragment.get(current === 'staff' ? 'setup' : 'invite');
-      if (key) history.replaceState(null,'',location.pathname+location.search);
+      if (key) history.replaceState(history.state,'',location.pathname+location.search);
       return key;
     }
     let key = readLink();
@@ -74,6 +80,10 @@ export default function Register() {
       if (incoming) {
         key = incoming;
         setAccount(undefined);
+        setSnapshot(undefined);
+        setOutbox([]);
+        setSavedEntry('');
+        goHome();
         setLink(incoming);
         setMessage('');
         setReady(true);
@@ -111,26 +121,46 @@ export default function Register() {
     };
   },[]);
 
+  useEffect(() => {
+    if (plane !== 'staff') return;
+    bindStaffSession(account?.session);
+    if (!account) return;
+    const subscription = liveQuery(() => saved('account:staff')).subscribe({
+      next(current) {
+        if (!current || current.user === account.user || activeAccount.current !== account) return;
+        setAccount(undefined);
+        setSnapshot(undefined);
+        setOutbox([]);
+        setSavedEntry('');
+        goHome();
+        setMessage('На овом прегледачу је пријављен други наставник. Пријавите се поново.');
+      },
+    });
+    return () => subscription.unsubscribe();
+  },[account,plane]);
+
   const refresh = useCallback(async () => {
     if (!account || plane !== 'staff' || syncFlight.current) return;
     if (!navigator.onLine) { setOffline(true); return; }
     syncFlight.current = true;
     try {
-      setSnapshot(await sync(account));
-      setOffline(false);
+      const next = await sync(account);
+      if (activeAccount.current === account) { setSnapshot(next); setOffline(false); }
     } catch (error) {
+      if (activeAccount.current !== account) return;
       setOffline(error.status !== 401 && error.status !== 403 && error.status !== 409);
       if (error.message === 'invalid_signature') {
         setMessage('Потпис уноса није прихваћен. Уноси су и даље сачувани на уређају.');
       } else if (error.status === 401) {
         setAccount(undefined);
-        await db.state.delete('account:staff');
+        await forgetAccount('staff',account.session);
         setMessage(messages.session_required);
       } else if (error.status === 409) {
         setMessage('Редослед уноса не одговара серверу. Проверите стање синхронизације.');
       }
     } finally {
-      setOutbox(await operations(account.device));
+      const pending = await operations(account.device);
+      if (activeAccount.current === account) setOutbox(pending);
       syncFlight.current = false;
     }
   },[account,plane]);
@@ -170,7 +200,13 @@ export default function Register() {
     try {
       const absenceNames = payload.absences && Object.fromEntries(pupils
         .filter(pupil => payload.absences.includes(pupil.id)).map(pupil => [pupil.id,name(pupil)]));
-      const id = await queue(account,assignment,payload,absenceNames);
+      const enqueue = () => queue(account,assignment,payload,absenceNames);
+      const id = await enqueue().catch(async error => {
+        if (error.message !== 'offline_grant_expired' || !navigator.onLine || offline) throw error;
+        await renewGrant(account);
+        return enqueue();
+      });
+      if (activeAccount.current !== account) return false;
       setSavedEntry(id);
       setOutbox(await operations(account.device));
       refresh();
@@ -205,7 +241,7 @@ export default function Register() {
   async function logout() {
     try {
       await api(plane,'/me/sessions',{ method:'DELETE',body:{ mode:'self' } });
-      await db.state.delete('account:' + plane);
+      await forgetAccount(plane,account.session);
       setAccount(undefined);
       setMessage('');
       goHome();
@@ -433,6 +469,7 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
   const view = route.parentView ?? 'summary';
   const [status,setStatus] = useState('');
   const [prefs,setPrefs] = useState({ email_mode:'off',push_enabled:true });
+  const [emailBusy,setEmailBusy] = useState(false);
   const retries = useRef(0);
 
   useEffect(() => {
@@ -464,8 +501,8 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
         if (active) { setGrades(marked); setAbsences(missing); }
       } catch (error) {
         if (!active) return;
-        setGrades([]); setAbsences([]);
-        if (error.status !== 404) setStatus('Подаци се освежавају. Покушајте за тренутак.');
+        if (error.status === 404) { setGrades([]); setAbsences([]); }
+        else setStatus('Подаци се освежавају. Покушајте за тренутак.');
       }
     }
     load();
@@ -482,6 +519,14 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
 
   const push = usePush('parent',account.session,prefs.push_enabled,
     () => prefs.push_enabled ? undefined : updatePrefs({ ...prefs,push_enabled:true }));
+
+  async function changeDigest(checked) {
+    setEmailBusy(true);
+    push.setNotice('');
+    try { await updatePrefs({ ...prefs,email_mode:checked ? 'daily' : 'off' }); }
+    catch { push.setNotice('Подешавање е-поште није сачувано.'); }
+    finally { setEmailBusy(false); }
+  }
 
   const child = children.find(person=>person.id===selected);
   const subjects = [...new Set(grades.map(grade=>grade.subject_name || 'Предмет'))];
@@ -506,12 +551,11 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
       </>}
       <section className="panel push"><div className="icon-tile"><Bell size={22}/></div>
         <div><h2>{t('Обавештења')}</h2><p className="muted">{t('Примајте обавештења о новим оценама и изостанцима.')}</p>
-          {push.notice && <p role="status">{t(push.notice)}</p>}</div>
+          {(emailBusy || push.notice) && <p role="status">{t(emailBusy ? 'Чување подешавања е-поште…' : push.notice)}</p>}</div>
         <div className="stack">
-          <button disabled={push.busy} onClick={push.toggle}>{t(push.on ? 'Искључи обавештења' : 'Укључи обавештења')}</button>
-          <label className="check"><input type="checkbox" checked={prefs.email_mode==='daily'}
-            onChange={event => updatePrefs({ ...prefs,email_mode:event.target.checked ? 'daily' : 'off' }).catch(() =>
-              push.setNotice('Подешавање е-поште није сачувано.'))}/>{t('Дневни преглед е-поштом')}</label>
+          <button disabled={push.busy || emailBusy} onClick={push.toggle}>{t(push.on ? 'Искључи обавештења' : 'Укључи обавештења')}</button>
+          <label className="check"><input type="checkbox" checked={prefs.email_mode==='daily'} disabled={emailBusy || push.busy}
+            onChange={event => changeDigest(event.target.checked)}/>{t('Дневни преглед е-поштом')}</label>
         </div></section>
     </>}
   </>;
