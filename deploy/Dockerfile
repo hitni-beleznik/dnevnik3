@@ -12,7 +12,9 @@ COPY packages/sync/package.json packages/sync/
 RUN pnpm install --frozen-lockfile
 COPY apps ./apps
 COPY packages ./packages
-COPY deploy/service-worker.mjs deploy/web.mjs deploy/
+COPY deploy/service-worker.mjs deploy/web.mjs deploy/static.mjs deploy/
 COPY tests/fixture.mjs tests/push-sink.mjs tests/
 RUN pnpm --filter @dnevnik/web exec next build --webpack && node deploy/service-worker.mjs && rm -rf apps/web/.next
+RUN install -d -o node -g node -m 0700 /attestations
+USER node
 CMD ["node","deploy/web.mjs"]

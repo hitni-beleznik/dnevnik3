@@ -34,7 +34,7 @@ async function makeSession(user,plane,activeMembership = true) {
   await db.query('insert into sessions(id,user_id,device_id,plane,token_hash,expires_at) values($1,$2,$3,$4,$5,$6)',
     [session,user,device,plane,hash(token),new Date(Date.now()+3600000)]);
   if (plane==='staff' && activeMembership) await db.query('insert into app.device_state(device_id,last_online_sync_at) values($1,now())',[device]);
-  return { cookie:'dnevnik_' + plane + '=' + session + '.' + token,device,session,token,
+  return { cookie:'__Host-razrednik-' + plane + '=' + session + '.' + token,device,session,token,
     privateKey:keys.privateKey.export({ format:'pem',type:'pkcs8' }) };
 }
 
@@ -90,6 +90,11 @@ try {
       select key_id,octet_length(health_reason_ciphertext) as bytes
       from justification_requests where absence_id=$1`,[value]);
     console.log(JSON.stringify(row));
+  } else if (action === 'write-load') {
+    for (let i=0;i<100;i++) {
+      await db.query('update app.request_key_rotation set rotated_at=rotated_at');
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
   } else if (action === 'revoke') {
     await db.query('update sessions set revoked_at=now() where id=$1 and revoked_at is null',[value]);
   } else {

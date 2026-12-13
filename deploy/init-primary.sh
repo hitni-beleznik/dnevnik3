@@ -3,6 +3,7 @@ set -euo pipefail
 function sql() { psql -X -v ON_ERROR_STOP=1 -U postgres "$@"; }
 sql -f /project/packages/db/migrations/0001/schema.sql
 sql -f /project/packages/db/migrations/0002.sql
+sql -f /project/packages/db/migrations/0003.sql
 sql -f /project/seed/demo.sql
 sql <<'SQL'
 alter role api_staff password 'demo-staff';

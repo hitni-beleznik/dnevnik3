@@ -1,7 +1,7 @@
-import { createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
-import { envelope, payload } from '../../packages/domain/write.mjs';
-import { rawToDer } from '../../packages/sync/signature.mjs';
+import { envelope, jsonbText, payload } from '../../packages/domain/write.mjs';
+import { rawToDer, signatureMessage } from '../../packages/sync/signature.mjs';
 import { transaction } from './db.mjs';
 import { Failure } from './request.mjs';
 
@@ -62,26 +62,55 @@ async function apply(client, op, operation) {
 
 async function ingest(client, op, keys) {
   const params = [op.school,op.year,op.id,op.device,op.seq,new Date(op.time*1000),JSON.stringify(op.payload)];
-  const { rows: [material] } = await client.query(`
-    select public_key,app.sync_signature_message($1,$2,$3,$4,$5,$6,$7) as message
-    from devices where id=$4 and revoked_at is null`, params);
   const der = rawToDer(Buffer.from(op.signature,'base64url'));
-  if (!material || !verify('sha256', material.message,
-    createPublicKey({ key: material.public_key, format: 'der', type: 'spki' }), der)) {
-    throw new Failure(401,'invalid_signature');
-  }
+  const validated = payload.safeParse(op.payload);
+  const verifyFrame = (material, message) => {
+    if (!material || !verify('sha256',message,
+      createPublicKey({ key:material.public_key,format:'der',type:'spki' }),der)) {
+      throw new Failure(401,'invalid_signature');
+    }
+  };
 
   let receipt;
+  await client.query('SAVEPOINT ingest_operation');
   try {
-    const { rows } = await client.query(`
-      select status,conflict_reason as reason from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [...params.slice(0,5),der,params[6],params[5],...keys]);
-    [receipt] = rows;
+    let invalidEncoding = false;
+    JSON.stringify(op.payload, (key,value) => {
+      if (!jsonbText.safeParse(key).success || (typeof value === 'string' && !jsonbText.safeParse(value).success)) {
+        invalidEncoding = true;
+      }
+      return value;
+    });
+    try {
+      if (invalidEncoding) throw new Failure(422,'invalid_operation_encoding');
+      const { rows:[material] } = await client.query(`
+        select public_key,app.sync_signature_message($1,$2,$3,$4,$5,$6,$7) as message
+        from devices where id=$4 and revoked_at is null`,params);
+      verifyFrame(material,material?.message);
+      const { rows } = await client.query(`
+        select status,conflict_reason as reason from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [...params.slice(0,5),der,params[6],params[5],...keys]);
+      [receipt] = rows;
+    } catch (error) {
+      if (!invalidEncoding && !['22P05','22021'].includes(error.code)) throw error;
+      await client.query('ROLLBACK TO SAVEPOINT ingest_operation');
+      const { rows:[device] } = await client.query('select public_key from devices where id=$1 and revoked_at is null',[op.device]);
+      let message;
+      try { message = Buffer.from(signatureMessage(op)); }
+      catch { throw new Failure(401,'invalid_signature'); }
+      verifyFrame(device,message);
+      const digest = createHash('sha256').update(message).digest();
+      const { rows } = await client.query(`
+        select status,conflict_reason as reason from app.reject_invalid_sync_frame($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [...params.slice(0,5),der,params[5],...keys,digest]);
+      [receipt] = rows;
+    }
   } catch (error) {
     if (error.code === '23514') throw new Failure(409,'sequence_or_year');
     if (error.code === '23505') throw new Failure(409,'reused_operation');
     throw error;
   }
+  await client.query('RELEASE SAVEPOINT ingest_operation');
   if (receipt.status !== 'received') return { id: op.id, ...receipt };
 
   await client.query('SAVEPOINT apply_operation');
@@ -90,9 +119,8 @@ async function ingest(client, op, keys) {
   try {
     await client.query('select app.begin_sync_operation($1,$2,$3,$4)', [op.year,op.id,...keys]);
     await client.query('SET LOCAL ROLE api_staff');
-    const operation = payload.safeParse(op.payload);
-    if (!operation.success) throw new Failure(422,'invalid_operation');
-    await apply(client, op, operation.data);
+    if (!validated.success) throw new Failure(422,'invalid_operation');
+    await apply(client, op, validated.data);
     await client.query('RESET ROLE');
   } catch (error) {
     await client.query('ROLLBACK TO SAVEPOINT apply_operation');

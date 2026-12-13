@@ -176,7 +176,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       update sessions set revoked_at=now() where user_id=(select user_id from sessions where id=$1)
       and plane=$2 and revoked_at is null
       and (($3='others' and id<>$1) or ($3='self' and id=$1) or ($3='one' and id=$4))`, [session,plane,mode,id]);
-    if (mode === 'self' || id === session) reply.header('set-cookie', 'dnevnik_' + plane + '=; Path=' + prefix + '; Max-Age=0; HttpOnly; SameSite=Strict');
+    if (mode === 'self' || id === session) security.setCookie(reply, null, null, 0);
     return { revoked: true };
   }, { credential: true, write: true }));
 

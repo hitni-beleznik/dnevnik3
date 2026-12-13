@@ -52,8 +52,8 @@ test('roles and routes enforce independent plane sessions and RLS scope', async 
 });
 
 test('session UUID and credentials from another session cannot authenticate', async () => {
-  assert.equal((await call('/api/v1/home',{ cookie:'dnevnik_staff='+data.staff.session+'.'+data.otherStaff.token })).status,401);
-  assert.equal((await call('/api/v1/home',{ cookie:'dnevnik_staff='+data.staff.session })).status,401);
+  assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session+'.'+data.otherStaff.token })).status,401);
+  assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session })).status,401);
 });
 
 test('ECDSA is verified before ingest and a gap in the sequence is refused', async () => {
@@ -97,6 +97,15 @@ test('parent grade and absence routes read the standby', async () => {
   assert.fail('standby never exposed grade and absence');
 });
 
+test('a signed non-JSONB operation advances the queue with a stable rejection', async () => {
+  const invalid = operation(data.staff,6,grade({ note:'Белешка' + String.fromCharCode(0) }));
+  const valid = operation(data.staff,7,grade());
+  const batch = await push(data.staff,invalid,valid);
+  assert.equal(batch.status,200,JSON.stringify(batch.body));
+  assert.deepEqual(batch.body.results.map(op=>op.status),['rejected','applied']);
+  assert.deepEqual((await push(data.staff,invalid,valid)).body,batch.body);
+});
+
 test('revocation stops even a replay of a previously accepted receipt', async () => {
   fixture('revoke',data.staff.session);
   assert.equal((await push(data.staff,first)).status,401);
@@ -124,4 +133,18 @@ test('same-role parent connections cannot access SQL activity text', () => {
       return true;
     });
   }
+});
+
+test('parent requests stay available during primary writes within the replay budget', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const writer = promisify(execFile)('docker',['compose','exec','-T','api-staff','node','tests/fixture.mjs','write-load']);
+  try {
+    for (let i=0;i<80;i++) {
+      const result = await call('/papi/v1/children',data.parentSession);
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      assert.equal(result.source,'standby');
+      await new Promise(resolve=>setTimeout(resolve,25));
+    }
+  } finally { await writer; }
 });

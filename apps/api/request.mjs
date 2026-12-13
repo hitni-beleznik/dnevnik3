@@ -1,3 +1,4 @@
+import { sessionCookie } from '../../packages/domain/headers.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { transaction } from './db.mjs';
@@ -14,8 +15,8 @@ export class Failure extends Error {
   }
 }
 
-export function security({ plane, redis, db, origin }) {
-  const cookie = 'dnevnik_' + plane;
+export function security({ plane, redis, db }) {
+  const cookie = sessionCookie(plane);
   function authenticate(request) {
     const value = request.headers.cookie?.split(';').map(part => part.trim())
       .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1);
@@ -42,10 +43,11 @@ export function security({ plane, redis, db, origin }) {
       if (count > limit) throw new Failure(429, 'rate_limited');
     }
   }
+  const replayBudget = z.coerce.number().int().min(0).parse(process.env.STANDBY_REPLAY_BUDGET_BYTES ?? 1048576);
   async function standby(client) {
     // When idle, a replication keepalive advances the receive pointer without
     // changing the timestamp of the last replayed transaction.
-    const { rows: [state] } = await client.query('select app.standby_current() as current');
+    const { rows: [state] } = await client.query('select app.standby_current($1) as current', [replayBudget]);
     if (!state.current) throw new Failure(503, 'standby_not_current');
   }
   async function run(request, work, { write = false, credential = false } = {}) {
@@ -65,8 +67,9 @@ export function security({ plane, redis, db, origin }) {
     }, !write);
   }
   function setCookie(reply, session, secret, seconds) {
-    reply.header('set-cookie', cookie + '=' + session + '.' + secret +
-      '; Path=' + (plane === 'staff' ? '/api/v1' : '/papi/v1') + '; HttpOnly; SameSite=Strict; Max-Age=' + seconds + (origin.startsWith('https:') ? '; Secure' : ''));
+    const value = seconds ? session + '.' + secret : '';
+    reply.header('set-cookie', cookie + '=' + value +
+      '; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=' + seconds);
   }
   return { authenticate, rate, run, setCookie, standby };
 }

@@ -1,5 +1,6 @@
 services:
   push-sink:
+    read_only: true
     image: dnevnik-v2-app
     pull_policy: never
     command: ["node", "tests/push-sink.mjs"]

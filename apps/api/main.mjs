@@ -1,3 +1,4 @@
+import { apiCsp, securityHeaders } from '../../packages/domain/headers.mjs';
 import Fastify from 'fastify';
 import { createClient } from 'redis';
 import { ZodError } from 'zod';
@@ -27,7 +28,7 @@ const config = { plane,redis,db,origin,security };
 const counts = new Map();
 
 app.addHook('onRequest', async (request,reply) => {
-  reply.header('cache-control','no-store');
+  reply.headers({ ...securityHeaders,'content-security-policy':apiCsp,'cache-control':'no-store' });
   if (['POST','PUT','PATCH','DELETE'].includes(request.method) && request.headers.origin !== origin) {
     throw new Failure(403,'origin_denied');
   }

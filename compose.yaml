@@ -36,6 +36,7 @@ x-postgres: &postgres
     retries: 45
 
 x-app: &app
+  read_only: true
   image: dnevnik-v2-app
   pull_policy: never
   environment: &base
@@ -110,11 +111,13 @@ services:
     command: ["node", "apps/api/main.mjs"]
     environment:
       <<: *base
+      STANDBY_REPLAY_BUDGET_BYTES: ${STANDBY_REPLAY_BUDGET_BYTES:-1048576}
       PLANE: parent
       PARENT_DB: postgres://api_parent:demo-parent@pgbouncer:6432/primary
       AUTH_STANDBY_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/standby
       STANDBY_DB: postgres://api_parent:demo-parent@pgbouncer:6432/standby
   web:
+    read_only: true
     image: dnevnik-v2-app
     pull_policy: never
     command: ["node", "deploy/web.mjs"]
