@@ -9,6 +9,7 @@ import { pool } from './db.mjs';
 import { parentRoutes,pushRoutes } from './parent.mjs';
 import { Failure, security as createSecurity } from './request.mjs';
 import { staffRoutes } from './staff.mjs';
+import { messageRoutes } from './messaging.mjs';
 import { syncRoutes } from './sync.mjs';
 
 const plane = process.env.PLANE;
@@ -79,6 +80,7 @@ app.get('/metrics',noInput,async (_request,reply) => {
 
 authRoutes(app,prefix,config);
 pushRoutes(app,prefix,config);
+messageRoutes(app,prefix,config);
 if (plane === 'staff') {
   staffRoutes(app,prefix,config);
   syncRoutes(app,prefix,config);

@@ -5,6 +5,7 @@ import { envelope, jsonbText, payload } from '../../packages/domain/write.mjs';
 import { rawToDer, signatureMessage } from '../../packages/sync/signature.mjs';
 import { transaction } from './db.mjs';
 import { Failure } from './request.mjs';
+import { assignmentEntry, independentEntry } from './m2-write.mjs';
 
 const retryable = new Set(['40001','40P01','55P03']);
 const domainErrors = new Set(['23503','23505','23514','23P01','42501','22023','P0001','22001']);
@@ -15,6 +16,11 @@ async function apply(client, op, operation) {
       select r.id from class_council_sessions r join classes c on c.id=r.class_id
       where r.id=$1 and r.school_id=$2 and c.school_year_id=$3`,[operation.council,op.school,op.year]);
     if (!rowCount) throw new Failure(403,'council_denied');
+    if (operation.minutes !== undefined) {
+      const updated = await client.query('update class_council_sessions set minutes=$2 where id=$1',
+        [operation.council,operation.minutes]);
+      if (!updated.rowCount) throw new Failure(403,'council_denied');
+    }
     await client.query('select app.close_council($1,$2,$3)',
       [operation.council,JSON.stringify(operation.finals),JSON.stringify(operation.behaviour)]);
     return;
@@ -35,6 +41,7 @@ async function apply(client, op, operation) {
     if (!result.rowCount) throw new Failure(403,'change_denied');
     return;
   }
+  if (await independentEntry(client,op,operation)) return;
   const { rows: [assignment] } = await client.query(`
     select a.id,a.class_id,a.subject_id,a.group_id,c.shift,
       app.current_user() as actor from teaching_assignments a join classes c on c.id=a.class_id
@@ -42,17 +49,27 @@ async function apply(client, op, operation) {
     [operation.assignment,op.school,op.year]);
   if (!assignment) throw new Failure(403,'assignment_denied');
 
+  if (await assignmentEntry(client,op,operation,assignment)) return;
   const { rows:[{ future }] } = await client.query(
     "select $1::date > (statement_timestamp() at time zone 'Europe/Belgrade')::date as future", [operation.date]);
   if (future) throw new Failure(422,'future_date');
 
   if (operation.type === 'lesson') {
+    if (assignment.shift && operation.shift && assignment.shift !== operation.shift) throw new Failure(422,'shift_unavailable');
+    const requestedMonitors = operation.monitors ?? [];
+    const { rows:monitors } = requestedMonitors.length ? await client.query(`
+      select requested.id from unnest($2::uuid[]) with ordinality as requested(id,position)
+      where exists(select from enrollments e where e.class_id=$1 and e.student_id=requested.id
+        and $3::date between e.enrolled_on and coalesce(e.left_on,'infinity'))
+      and ($4::uuid is null or exists(select from class_group_members g where g.group_id=$4 and g.student_id=requested.id))
+      order by requested.position`,
+    [assignment.class_id,requestedMonitors,operation.date,assignment.group_id]) : { rows:[] };
     await client.query(`
       insert into lessons(id,school_year_id,school_id,assignment_id,class_id,group_id,teacher_id,
-        lesson_date,period_no,is_block,shift,topic)
-      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        lesson_date,period_no,is_block,shift,topic,monitors)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [op.id,op.year,op.school,assignment.id,assignment.class_id,assignment.group_id,assignment.actor,
-        operation.date,operation.period,operation.block,assignment.shift,operation.topic]);
+        operation.date,operation.period,operation.block,assignment.shift ?? operation.shift,operation.topic,monitors.map(pupil=>pupil.id)]);
     const skipped = [];
     for (const student of operation.absences) {
       await client.query('SAVEPOINT apply_absence');
@@ -69,10 +86,10 @@ async function apply(client, op, operation) {
     return skipped.length ? skipped : null;
   }
   await client.query(`
-    insert into grades(id,school_year_id,school_id,student_id,class_id,subject_id,teacher_id,value,kind,graded_on,note)
-    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    insert into grades(id,school_year_id,school_id,student_id,class_id,subject_id,teacher_id,value,kind,graded_on,note,corrects_grade_id)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [op.id,op.year,op.school,operation.student,assignment.class_id,assignment.subject_id,
-      assignment.actor,operation.value,operation.kind,operation.date,operation.note]);
+      assignment.actor,operation.value,operation.kind,operation.date,operation.note,operation.corrects]);
 }
 
 async function ingest(client, op, keys) {

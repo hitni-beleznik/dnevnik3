@@ -70,6 +70,18 @@ export function parentRoutes(app, prefix, { security }) {
     where g.student_id=$1 order by g.graded_on desc,g.id desc`,[await child(client,request)])).rows);
   read('/children/:id/absences',params(['id']), async (client,request) => (await client.query(
     'select * from parent_absences where student_id=$1 order by lesson_date desc,period_no',[await child(client,request)])).rows);
+  read('/children/:id/schoolwork',params(['id']),async (client,request) => {
+    const args = [await child(client,request)];
+    const { rows:work } = await client.query('select * from parent_schoolwork where student_id=$1 order by date desc',args);
+    const { rows:finals } = await client.query('select * from parent_term_results where student_id=$1 order by term,subject',args);
+    const { rows:behaviour } = await client.query('select * from parent_behaviour where student_id=$1 order by term',args);
+    const { rows:timetable } = await client.query('select * from parent_timetable where student_id=$1 order by weekday,period_no',args);
+    return { work,finals,behaviour,timetable };
+  });
+  read('/children/:id/justifications',params(['id']),async (client,request) => (await client.query(`
+    select j.absence_id,j.status from parent_justification_requests j join parent_absences a
+      on (a.school_year_id,a.id)=(j.school_year_id,j.absence_id) where a.student_id=$1 order by j.created_at desc`,
+    [await child(client,request)])).rows);
   read('/notifications',noInput, async client => (await client.query('select * from parent_notifications order by created_at desc limit 30')).rows);
   read('/notification-prefs',noInput, async client => {
     const { rows } = await client.query('select email_mode,push_enabled from notification_prefs where user_id=app.current_user()');

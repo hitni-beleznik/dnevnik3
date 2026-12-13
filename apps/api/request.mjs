@@ -47,7 +47,11 @@ export function security({ plane, redis, db }) {
     await rate(name + ':source', request.ip, 3000);
     if (identifier) await rate(name + ':credential', identifier, limit);
   }
-  const sessionRate = keys => rate('request:session', keys.join('.'), 300);
+  async function sessionRate(keys) {
+    const [shared,active] = await redis.mGet(['shared:' + keys[0],'active:' + keys[0]]);
+    if (shared && !active) throw new Failure(401,'session_required');
+    await rate('request:session', keys.join('.'), 300);
+  }
   async function identityRate({ user_id,device_id }) {
     await Promise.all([
       rate('request:account', user_id, 300),

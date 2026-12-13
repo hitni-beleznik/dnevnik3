@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { date,uuid } from '../../packages/domain/write.mjs';
+import { noInput,params } from './routes.mjs';
+import { Failure } from './request.mjs';
+
+const termQuery = z.strictObject({ term:z.enum(['1','2']) });
+
+async function classScope(client,id,{ leadership = false } = {}) {
+  const { rows:[scope] } = await client.query(`
+    select c.id,c.school_id,c.school_year_id,c.grade_level,s.level,y.term2_starts_on,
+      app.is_class_teacher(c.id) as class_teacher,app.has_role(c.school_id,'director') as director
+    from classes c join schools s on s.id=c.school_id join school_years y on y.id=c.school_year_id
+    where c.id=$1 and y.is_current and (app.is_class_teacher(c.id) or
+      app.has_role(c.school_id,'director') or exists(select from app.my_assignments() a where a.class_id=c.id))`,[id]);
+  if (!scope || (leadership && !scope.class_teacher && !scope.director)) throw new Failure(404,'class_unavailable');
+  return scope;
+}
+
+export function m2StaffRoutes(app,prefix,{ security }) {
+  const get = (path,schema,handler) => app.get(prefix+path,schema,req => security.run(req,client => handler(client,req)));
+  get('/classes/:id/lessons',params(['id'],z.strictObject({ monday:date })),async (client,req) => {
+    await classScope(client,req.params.id);
+    return (await client.query(`
+      select l.id,l.lesson_date,l.period_no,l.is_block,l.shift,l.topic,s.name as subject,
+        u.first_name,u.last_name,cg.name as group_name,
+        app.lesson_absence_count(l.school_year_id,l.id) as absent_count,
+        not app.within_edit_window(l.school_id,l.created_at) as locked
+      from lessons l join teaching_assignments a on a.id=l.assignment_id join subjects s on s.id=a.subject_id
+      left join users u on u.id=l.teacher_id left join class_groups cg on cg.id=l.group_id
+      where l.class_id=$1 and l.deleted_at is null and l.lesson_date between $2::date and $2::date+6
+      order by l.lesson_date,l.shift,l.period_no`,[req.params.id,req.query.monday])).rows;
+  });
+
+  get('/classes/:id/report',params(['id'],termQuery),async (client,req) => {
+    const scope = await classScope(client,req.params.id);
+    const { rows } = await client.query(`
+      select s.name as subject,u.first_name,u.last_name,cg.name as group_name,
+        count(l.id)::int as lessons,coalesce(sum(case when l.is_block then 2 else 1 end) filter(where l.id is not null),0)::int as periods
+      from teaching_assignments a join subjects s on s.id=a.subject_id join users u on u.id=a.teacher_id
+      join classes c on c.id=a.class_id join school_years y on y.id=c.school_year_id
+      left join class_groups cg on cg.id=a.group_id
+      left join lessons l on l.assignment_id=a.id and l.deleted_at is null
+        and l.lesson_date between case when $2='1' then y.starts_on else y.term2_starts_on end
+          and case when $2='1' then y.term2_starts_on-1 else y.ends_on end
+      where a.class_id=$1 group by a.id,s.name,u.first_name,u.last_name,cg.name order by s.name,u.last_name`,[scope.id,req.query.term]);
+    return rows;
+  });
+
+  get('/classes/:id/tests',params(['id']),async (client,req) => {
+    await classScope(client,req.params.id);
+    return (await client.query(`
+      select w.id,w.assignment_id,w.test_date,w.kind,w.note,s.name as subject,w.teacher_id=app.current_user() as own,
+        exists(select from grades g where g.written_test_id=w.id) as graded
+      from written_tests w join subjects s on s.id=w.subject_id where w.class_id=$1
+      order by w.test_date`,[req.params.id])).rows;
+  });
+
+  get('/assignments/:id/homework',params(['id']),async (client,req) => {
+    const { rows:[scope] } = await client.query('select app.owns_assignment($1) as allowed',[req.params.id]);
+    if (!scope.allowed) throw new Failure(404,'assignment_unavailable');
+    return (await client.query('select id,given_on,due_on,body from homework where assignment_id=$1 order by given_on desc',[req.params.id])).rows;
+  });
+
+  get('/classes/:id/absence-queue',params(['id']),async (client,req) => {
+    const scope = await classScope(client,req.params.id);
+    if (!scope.class_teacher) throw new Failure(403,'class_teacher_required');
+    return (await client.query(`
+      select a.id,a.school_id,a.school_year_id,a.status,l.lesson_date,l.period_no,
+        s.first_name,s.last_name,j.id as request_id,j.reason,j.key_id
+      from absences a join lessons l on (a.school_year_id,a.lesson_id)=(l.school_year_id,l.id)
+      join students s on s.id=a.student_id
+      left join justification_requests j on (j.school_year_id,j.absence_id)=(a.school_year_id,a.id) and j.status='pending'
+      where l.class_id=$1 and l.deleted_at is null and a.deleted_at is null
+      order by (a.status='unresolved') desc,l.lesson_date desc,l.period_no,s.last_name,s.first_name`,[req.params.id])).rows;
+  });
+
+  get('/classes/:id/term',params(['id'],termQuery),async (client,req) => {
+    const scope = await classScope(client,req.params.id);
+    const args = [scope.id,req.query.term];
+    const { rows:councils } = await client.query(`
+      select id,held_on,status,minutes from class_council_sessions
+      where class_id=$1 and term=$2 and decisions @> '[{"managed":true}]'`,args);
+    const { rows:entries } = await client.query(`
+      select f.id,f.student_id,f.subject_id,f.proposed_value,f.proposed_descriptive,f.final_value,f.final_descriptive
+      from final_grades f where class_id=$1 and term=$2`,args);
+    if (!scope.class_teacher && !scope.director) return { council:councils[0],entries };
+    const { rows:pupils } = await client.query(`
+      select distinct s.id,s.first_name,s.last_name,e.roll_no,b.value,b.descriptive,d.measure
+      from classes c join school_years y on y.id=c.school_year_id
+      join enrollments e on e.class_id=c.id join students s on s.id=e.student_id
+      left join behaviour_grades b on b.class_id=c.id and b.student_id=s.id and b.term=$2
+      left join lateral (select dc.measure from disciplinary_cases dc where dc.class_id=c.id and dc.student_id=s.id
+          and dc.status in ('decided','closed') and (dc.opened_at at time zone 'Europe/Belgrade')::date
+            between case when $2='1' then y.starts_on else y.term2_starts_on end
+            and case when $2='1' then y.term2_starts_on-1 else y.ends_on end
+          order by dc.opened_at desc limit 1) d on true
+      where c.id=$1 and least(coalesce($3::date,current_date),case when $2='1' then y.term2_starts_on-1 else y.ends_on end)
+        between e.enrolled_on and coalesce(e.left_on,'infinity') order by e.roll_no,s.last_name,s.first_name`,[...args,councils[0]?.held_on]);
+    const { rows:subjects } = await client.query(`
+      select distinct a.subject_id as id,s.name,s.graded_numerically
+      from teaching_assignments a join subjects s on s.id=a.subject_id where a.class_id=$1 order by s.name`,[scope.id]);
+    const { rows:expected } = await client.query(`
+      select distinct e.student_id,a.subject_id
+      from enrollments e join teaching_assignments a on a.class_id=e.class_id
+      where e.class_id=$1 and e.student_id=any($2::uuid[]) and
+        (a.group_id is null or exists(select from class_group_members g where g.group_id=a.group_id and g.student_id=e.student_id))`,
+      [scope.id,pupils.map(pupil=>pupil.id)]);
+    return { council:councils[0],entries,pupils,subjects,expected };
+  });
+
+  get('/discipline',noInput,async client => {
+    const { rows:cases } = await client.query(`
+      select d.id,d.school_id,c.school_year_id,d.class_id,d.offence_type,d.status,d.decision,d.measure,
+        c.label,s.first_name,s.last_name,app.has_role(d.school_id,'director') as director,
+        app.is_class_teacher(c.id) as class_teacher
+      from disciplinary_cases d join classes c on c.id=d.class_id join students s on s.id=d.student_id
+      join school_years y on y.id=c.school_year_id where y.is_current order by d.opened_at desc`);
+    const args = [cases.map(item=>item.id)];
+    const { rows:steps } = await client.query(
+      'select id,case_id,kind,happened_at,notes from disciplinary_steps where case_id=any($1::uuid[]) order by happened_at',args);
+    const { rows:work } = await client.query(
+      'select id,case_id,description,hours,done_at from humanitarian_work where case_id=any($1::uuid[])',args);
+    return { cases,steps,work };
+  });
+
+  get('/change-requests',noInput,async client => (await client.query(`
+    select r.id,r.school_id,r.school_year_id,r.grade_id,r.status,r.action,r.reason,
+      r.requested_by=app.current_user() as own,app.has_role(r.school_id,'coordinator') as coordinator,
+      app.has_role(r.school_id,'director') as director
+    from change_requests r where r.status in ('pending','forwarded','approved','rejected') order by r.created_at desc limit 100`)).rows);
+}

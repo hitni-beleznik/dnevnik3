@@ -16,7 +16,7 @@ const verifyInput = z.object({
   deviceProof: z.base64url().length(86),
   label: z.string().trim().min(1).max(80),
 });
-const optionsInput = z.strictObject({ link:token.optional(),invite:token.optional() });
+const optionsInput = z.strictObject({ link:token.optional(),invite:token.optional(),shared:z.boolean().default(false) });
 const assertionInput = verifyInput.extend({ invite:token.optional() });
 const sessionInput = z.strictObject({ mode:z.enum(['others','self','one']),id:uuid.optional() });
 const deviceInput = z.strictObject({ id:uuid });
@@ -40,16 +40,18 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
   const grantKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
   app.post(prefix + '/auth/passkey/options', body(optionsInput), async request => {
-    const { link, invite } = request.body;
+    const { link, invite, shared } = request.body;
     await security.publicRate(request, 'passkey_options', link || invite, 60);
-    if ((link && plane !== 'staff') || (invite && plane !== 'parent') || (link && invite)) throw signInFailed();
+    if ((invite && plane !== 'parent') || (link && invite)) throw signInFailed();
     let user;
     let mode = 'authentication';
     if (link || invite) {
       user = await transaction(db.auth, async client => {
         if (link) {
           const { rows } = await client.query(`
-            select user_id from app.passkey_setups where token_hash=$1 and expires_at>now() and used_at is null`, [hash(link)]);
+            select l.user_id from app.passkey_setups l where token_hash=$1 and expires_at>now() and used_at is null
+            and ($2='staff' or exists(select from memberships m where m.user_id=l.user_id and m.active and m.role='student'))`,
+            [hash(link),plane]);
           return rows[0]?.user_id;
         }
         const { rows } = await client.query('select app.guardian_invite_account($1) as user_id', [hash(invite)]);
@@ -59,9 +61,11 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       const { rowCount } = await db.auth.query('select id from webauthn_credentials where user_id=$1 and revoked_at is null limit 1', [user]);
       if (link || !rowCount) mode = 'registration';
     }
+    const display = mode === 'registration' ? (await db.auth.query('select app.passkey_display_name($1,$2) as name',
+      [user,invite ? hash(invite) : null])).rows[0].name : null;
     const options = mode === 'registration'
       ? await generateRegistrationOptions({
-          rpID, rpName: 'Разредник', userName: user, userDisplayName: 'Корисник регистра',
+          rpID, rpName: 'Разредник', userName: display, userDisplayName: display,
           userID: new TextEncoder().encode(user), attestationType: 'none',
           authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
           supportedAlgorithmIDs: [-7, -257],
@@ -69,7 +73,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       : await generateAuthenticationOptions({ rpID, userVerification: 'required' });
     const attempt = randomUUID();
     await redis.set('challenge:' + attempt, JSON.stringify({
-      plane, mode, user, challenge: options.challenge,
+      plane, mode, user, shared, challenge: options.challenge,
       linkHash: link ? hash(link).toString('hex') : undefined,
       // The exact token is sent again by its holder. Store only its digest.
       inviteHash: invite ? hash(invite).toString('hex') : undefined,
@@ -89,6 +93,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
     if (!verify('sha256', Buffer.from(record.challenge), deviceKey(keyBytes),
       rawToDer(Buffer.from(input.deviceProof, 'base64url')))) throw signInFailed();
 
+    const lifetime = record.shared ? 7200 : seconds;
     const session = randomUUID();
     const secret = randomToken();
     const result = await transaction(db.auth, async client => {
@@ -121,10 +126,10 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
         await client.query('update webauthn_credentials set sign_count=$1 where id=$2',
           [assertion.authenticationInfo.newCounter, credential.id]);
       }
-      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director'] : ['guardian'];
-      const { rowCount } = await client.query('select id from memberships where user_id=$1 and active and role=any($2::member_role[])',
+      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director'] : ['guardian','student'];
+      const { rows:memberships } = await client.query('select role from memberships where user_id=$1 and active and role=any($2::member_role[])',
         [user, roles]);
-      if (!rowCount && (plane !== 'parent' || !input.invite)) throw signInFailed();
+      if (!memberships.length && (plane !== 'parent' || !input.invite)) throw signInFailed();
       if (record.linkHash) {
         const used = await client.query(`
           update app.passkey_setups set used_at=now() where token_hash=$1 and user_id=$2 and used_at is null and expires_at>now()`,
@@ -134,7 +139,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
 
       const { rows: [existing] } = await client.query('select user_id,public_key,revoked_at from devices where id=$1 for update', [input.device]);
       // Leave headroom for database clock granularity and the lifetime constraint.
-      const expiresAt = new Date(Date.now() + (seconds - 30) * 1000);
+      const expiresAt = new Date(Date.now() + (lifetime - 30) * 1000);
       if (existing) {
         if (existing.user_id !== user || !existing.public_key.equals(keyBytes)) throw signInFailed();
         if (existing.revoked_at) {
@@ -164,7 +169,8 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       await client.query('insert into login_events(user_id,device_id,method,status,ip_hash) values($1,$2,$3,$4,$5)',
         [user,input.device,'passkey','success',hash(request.ip)]);
       if (plane === 'staff') await client.query('select app.queue_login_alert($1)', [session]);
-      return { user, session, device: input.device, newDevice: !existing, expiresAt };
+      const learner = plane==='parent' && !input.invite && !memberships.some(row=>row.role==='guardian');
+      return { user, session, device: input.device, newDevice: !existing, expiresAt,...(learner?{ learner:true }:{}) };
     });
     if (plane === 'parent') {
       // Let the first reads see the new session and guardian link together.
@@ -180,9 +186,18 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
         // The committed session remains usable when standby reads recover.
       }
     }
-    security.setCookie(reply, session, secret, seconds - 30);
-    return result;
+    if (record.shared) {
+      await redis.multi().set('shared:' + session,'1',{ EX:lifetime })
+        .set('active:' + session,'1',{ EX:600 }).exec();
+    }
+    security.setCookie(reply, session, secret, lifetime - 30);
+    return record.shared ? { ...result,shared:true } : result;
   });
+
+  app.post(prefix + '/me/activity',empty,request => security.run(request,async (_client,[session]) => {
+    await redis.expire('active:' + session,600);
+    return { active:true };
+  },{ credential:true }));
 
   app.get(prefix + '/me/sessions', noInput, request => security.run(request, async (client, [session]) => {
     const { rows } = await client.query(`
@@ -241,6 +256,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       [session,input.device,Buffer.from(input.publicKey,'base64url')]);
     if (!device) throw signInFailed();
     await db.sync.query('select app.initialize_device_sync($1,$2,$3)', [device.id,session,secret]);
+    if (await redis.exists('shared:' + session)) return { shared:true };
     const issued = Date.now();
     const grant = JSON.stringify({ device:device.id,user:device.user_id,issued,expires:issued + 7 * 86400000 });
     return { grant, signature: sign('sha256', Buffer.from(grant), { key: grantKeys.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),

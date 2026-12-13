@@ -6,14 +6,25 @@ import { readFile } from 'node:fs/promises';
 import { uuid } from '../../packages/domain/write.mjs';
 import { Failure, hash, randomToken } from './request.mjs';
 import { decryptHealth } from './health.mjs';
+import { m2StaffRoutes } from './m2-staff.mjs';
 
 const assignmentsSql = `
   select a.id,a.school_id as school,c.school_year_id as year,a.class_id,
-    c.label,a.subject_id,s.name as subject,sch.name as school_name,
+    c.label,a.subject_id,s.name as subject,sch.name as school_name,sch.level as school_level,c.shift,c.grade_level,cg.name as group_name,
+    (c.grade_level<>1 or sch.level<>'primary') and s.graded_numerically as numeric_grades,
+    y.starts_on,y.term2_starts_on,y.ends_on,
+    coalesce(case when sch.level<>'primary' and minimum.value ~ '^[1-9][0-9]?$' then minimum.value::int end,
+      case when i.weekly_hours=1 then 2 else 4 end) as grade_minimum,
+    sch.level<>'primary' and coalesce(minimum.value !~ '^[1-9][0-9]?$',true) as verify_minimum,
     c.class_teacher_id=app.current_user() as class_teacher
   from teaching_assignments a join classes c on c.id=a.class_id
   join schools sch on sch.id=a.school_id join subjects s on s.id=a.subject_id
   join school_years y on y.id=c.school_year_id and y.is_current
+  left join class_groups cg on cg.id=a.group_id
+  left join curriculum_items i on (i.program_id,i.grade_level,i.subject_id)=(c.program_id,c.grade_level,s.id)
+  left join codebook_versions cb on cb.id=i.codebook_version_id
+  left join lateral (select cb.entries->>case when i.weekly_hours=1 then 'minimum_grades_one_hour'
+    else 'minimum_grades_per_term' end as value) minimum on true
   where a.teacher_id=app.current_user() order by c.grade_level,c.label,s.name`;
 
 async function roster(client, id, assignment) {
@@ -23,6 +34,13 @@ async function roster(client, id, assignment) {
   if (!scope.allowed) throw new Failure(404,'class_unavailable');
   const { rows } = await client.query(`
     select s.id,s.first_name,s.last_name,e.roll_no,summary.average,summary.grade_count,
+      (select count(*)::int from grades g join school_years y on y.id=g.school_year_id
+        join schools sch on sch.id=g.school_id
+        where (g.school_id,g.class_id,g.student_id,g.subject_id)=(e.school_id,e.class_id,s.id,a.subject_id)
+          and g.deleted_at is null and (sch.corrected_grade_counts or not exists(select from grades newer
+            where newer.school_year_id=g.school_year_id and newer.corrects_grade_id=g.id and newer.deleted_at is null))
+          and (g.graded_on<y.term2_starts_on)=((statement_timestamp() at time zone 'Europe/Belgrade')::date<y.term2_starts_on)
+      ) as term_grade_count,
       (select max(g.graded_on) from grades g where (g.school_id,g.class_id,g.student_id)=(e.school_id,e.class_id,s.id)
         and g.deleted_at is null and ($2::uuid is null or g.subject_id=a.subject_id)) as last_grade,
       (select count(*)::int from absences ab join lessons l
@@ -40,6 +58,7 @@ async function roster(client, id, assignment) {
 
 export function staffRoutes(app, prefix, { security }) {
   const get = (path, schema,handler) => app.get(prefix + path, schema,req => security.run(req, client => handler(client,req)));
+  m2StaffRoutes(app,prefix,{ security });
   get('/home',noInput, async client => (await client.query(assignmentsSql)).rows);
   get('/notifications',noInput, async client => (await client.query('select kind,created_at from notifications where user_id=app.current_user() order by created_at desc limit 30')).rows);
   get('/classes/:id/roster',params(['id'],z.strictObject({ assignment:uuid.optional() })), (client, request) => roster(client,uuid.parse(request.params.id),
@@ -62,14 +81,23 @@ export function staffRoutes(app, prefix, { security }) {
     const { rows: [student] } = await client.query('select id,first_name,last_name from students where id=$1', [id]);
     if (!student) throw new Failure(404,'student_unavailable');
     const { rows: grades } = await client.query(`
-      select g.id,g.value,g.kind,g.graded_on,g.descriptive,s.name as subject
-      from grades g join subjects s on s.id=g.subject_id where g.student_id=$1 and g.deleted_at is null
+      select g.id,g.value,g.kind,g.graded_on,g.descriptive,s.name as subject,g.subject_id,g.class_id,g.student_id,g.note,
+        g.corrects_grade_id,g.created_at,g.deleted_at,g.delete_reason,g.teacher_id=app.current_user() as own,
+        app.can_correct_grade(g.school_year_id,g.id) as can_correct,
+        g.deleted_at is null and (g.teacher_id=app.current_user() and app.within_edit_window(g.school_id,g.created_at)
+          or app.approved_change(g.school_id,g.school_year_id,'grade',g.id,'delete')) as can_delete
+      from grades g join subjects s on s.id=g.subject_id where g.student_id=$1
       order by g.graded_on desc,g.created_at desc`,[id]);
     const { rows: absences } = await client.query(`
       select a.id,a.status,l.lesson_date,l.period_no from absences a join lessons l
       on (a.school_year_id,a.lesson_id)=(l.school_year_id,l.id)
       where a.student_id=$1 and a.deleted_at is null and l.deleted_at is null order by l.lesson_date desc,l.period_no`,[id]);
-    return { ...student,grades,absences };
+    const { rows:activities } = await client.query(
+      'select id,class_id,subject_id,kind,happened_on,note from activities where student_id=$1 order by happened_on desc',[id]);
+    const { rows:assessments } = await client.query(`
+      select id,class_id,subject_id,term,assessment,assessment_date,outcomes,state from descriptive_assessments
+      where student_id=$1 and (state='final' or author_id=app.current_user()) order by assessment_date desc,updated_at desc`,[id]);
+    return { ...student,grades,absences,activities,assessments };
   });
 
   app.post(prefix + '/auth/passkey/setup-links',body(z.strictObject({ user:uuid,recover:z.boolean().default(false) })), request => security.run(request, async client => {

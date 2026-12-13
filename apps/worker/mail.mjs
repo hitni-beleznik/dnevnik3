@@ -1,8 +1,9 @@
 import nodemailer from 'nodemailer';
 import { unseal, planeOrigin } from '../../packages/domain/deployment.mjs';
+import { translate } from '../../packages/domain/serbian.mjs';
 import { transaction } from '../api/db.mjs';
 
-export function mailText(kind, secret) {
+export function mailText(kind, secret, locale) {
   const title = 'Разредник';
   const staff = planeOrigin('staff');
   const parent = planeOrigin('parent');
@@ -19,7 +20,8 @@ export function mailText(kind, secret) {
     digest:['Дневни преглед','Имате нове уносе у школском дневнику. Пријавите се да бисте их погледали.\n\n' + parent + '/?plane=parent'],
   };
   const [subject,body] = messages[kind];
-  return { subject:title + ' · ' + subject,text:body + '\n\n' + title + ' — школски дневник отвореног кода' };
+  const t = locale === 'sr-Latn' ? translate : value => value;
+  return { subject:t(title + ' · ' + subject),text:t(body + '\n\n' + title + ' — школски дневник отвореног кода') };
 }
 
 export function mailTasks(db, deadLetter) {
@@ -36,7 +38,7 @@ export function mailTasks(db, deadLetter) {
   async function sendNext() {
     return transaction(db, async client => {
       const { rows:[row] } = await client.query(`
-        select o.* from jobs.mail_outbox o where sent_at is null and attempts<3 and available_at<=now()
+        select o.*,app.mail_locale(o.recipient) as locale from jobs.mail_outbox o where sent_at is null and attempts<3 and available_at<=now()
         and (secret is null or available_at < now() and exists (
           select 1 from app.deliverable_mail_links where dedupe=o.dedupe
         ))
@@ -56,7 +58,7 @@ export function mailTasks(db, deadLetter) {
       try {
         await transport.sendMail({ from:process.env.SMTP_FROM,to:row.recipient,
           messageId:'<' + row.id + '@' + new URL(planeOrigin('staff')).hostname + '>',
-          ...mailText(row.kind,row.secret && unseal(row.secret)) });
+          ...mailText(row.kind,row.secret && unseal(row.secret),row.locale) });
       } catch {
         const attempts = row.attempts+1;
         await client.query(`update jobs.mail_outbox set attempts=$2::int,available_at=now()+$2::int*interval '30 seconds',
