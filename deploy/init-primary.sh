@@ -6,6 +6,10 @@ for migration in /project/packages/db/migrations/[0-9][0-9][0-9][0-9].sql; do
   sql -f "$migration"
 done
 sql -f /project/seed/demo.sql
+if [[ ${D3_PUBLIC_DEMO:-0} == 1 ]]; then
+  sql -f /project/seed/public-demo.sql
+  sql -v public_demo=1 -f /project/seed/belgrade.sql
+fi
 sql <<'SQL'
 alter role api_staff password 'demo-staff';
 alter role api_parent password 'demo-parent';

@@ -3,6 +3,15 @@
 \else
 \set scale 1
 \endif
+\if :{?public_demo}
+\set school_count 6
+\set belgrade_region 1
+\set scale_fixture false
+\else
+\set school_count 297
+\set belgrade_region 20001
+\set scale_fixture true
+\endif
 begin;
 set local work_mem='48MB';
 
@@ -24,20 +33,25 @@ alter table grades disable trigger z_notify_grade;
 alter table absences disable trigger m_audit;
 alter table absences disable trigger z_notify_absence;
 
+\if :scale_fixture
 insert into regions(id,name)
 select app.demo_id(20000+i),case when i=1 then 'Београд · синтетички узорак'
   else 'Пробна школска управа '||lpad(i::text,2,'0') end
 from generate_series(1,16) i on conflict do nothing;
+\endif
 
 create temporary table synthetic_schools on commit drop as
 select i,app.demo_id(21000+i) as school,
   case when i<=179 or i>282 then 'primary'::school_level when i<=277 then 'secondary'::school_level
     else 'other'::school_level end as level,
   case when i<=179 then 747 when i<=277 then 608 when i<=282 then 105 else 12 end as pupils
-from generate_series(1,297) i;
+from generate_series(1,:school_count) i;
+\if :{?public_demo}
+update synthetic_schools set pupils=60;
+\endif
 
 insert into schools(id,region_id,name,city,level)
-select school,app.demo_id(case when i<=282 then 20001 else 20000+i-281 end),
+select school,app.demo_id(case when i<=282 then :belgrade_region else 20000+i-281 end),
   (case level when 'primary' then 'ОШ' when 'secondary' then 'Средња школа' else 'Школа за подршку' end)
   ||' „'||(array['Зрачни врт','Бисерна стаза','Јутарњи гај','Ветрова ливада','Искрина долина','Летњи облак'])[(i-1)%6+1]
   ||' '||i||'”',
@@ -48,10 +62,12 @@ insert into users(id,first_name,last_name)
 select app.demo_id(25000+i),'Данило','Узорковић '||i from synthetic_schools on conflict do nothing;
 insert into memberships(school_id,user_id,role)
 select school,app.demo_id(25000+i),'teacher' from synthetic_schools on conflict do nothing;
+\if :scale_fixture
 insert into users(id,first_name,last_name) values
   (app.demo_id(29989),'Даница','Узорачкић'),(app.demo_id(29990),'Мина','Узорковић') on conflict do nothing;
 insert into memberships(region_id,user_id,role) values
   (app.demo_id(20001),app.demo_id(29989),'region'),(null,app.demo_id(29990),'ministry') on conflict do nothing;
+\endif
 
 create temporary table synthetic_classes on commit drop as
 select s.*,n,app.demo_id(100000+i*100+n) as class,app.demo_id(3000000+i*100+n) as teacher

@@ -10,6 +10,9 @@
 #   QA_REUSE=1 pnpm qa           reuse a stack left by QA_KEEP=1 (no rebuild, same data)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [[ ${QA_PUBLIC_DEMO:-0} == 1 ]]; then
+  exec bash tests/qa/run-public-demo.sh "$@"
+fi
 export WEB_PORT="${QA_WEB_PORT:-43189}"
 export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export PARENT_ORIGIN="http://parent.localhost:$WEB_PORT"

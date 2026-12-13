@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import { createClient } from 'redis';
 import { ZodError } from 'zod';
 import { totpRoutes } from './m3-totp.mjs';
+import { publicDemoRoutes } from './public-demo.mjs';
 import { authRoutes } from './auth.mjs';
 import { pool } from './db.mjs';
 import { parentRoutes,pushRoutes } from './parent.mjs';
@@ -21,6 +22,7 @@ import { syncRoutes } from './sync.mjs';
 
 assertRuntimeMode();
 
+const publicDemo = process.env.D3_PUBLIC_DEMO === '1';
 const plane = process.env.PLANE;
 if (!['staff','parent'].includes(plane)) throw new Error('PLANE must be staff or parent');
 const origin = planeOrigin(plane);
@@ -39,7 +41,7 @@ const app = Fastify({
     'req.headers.cookie','req.headers.authorization','res.headers["set-cookie"]',
     'req.body','res.body','token','invite','setup','email','first_name','last_name','healthDetail',
   ] },
-  disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:apiBodyLimit,trustProxy:1,
+  disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:apiBodyLimit,trustProxy:publicDemo ? process.env.D3_DEMO_WEB_IP || false : 1,
 });
 enforceRouteSchemas(app);
 const security = createSecurity({ plane,redis,db,origin });
@@ -72,6 +74,8 @@ app.setErrorHandler((error,request,reply) => {
   console.error(JSON.stringify({ event:'request_failed',plane,code:error.code ?? 'unknown',route:request.routeOptions?.url }));
   return reply.code(503).send({ error:'service_unavailable' });
 });
+if (publicDemo) publicDemoRoutes(app,prefix,config);
+
 app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error:'route_unavailable' }));
 app.get('/healthz', noInput, async () => ({ status:'ok',plane }));
 app.get('/readyz', noInput, async () => {

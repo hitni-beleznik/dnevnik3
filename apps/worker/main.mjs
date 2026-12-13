@@ -19,9 +19,12 @@ assertRuntimeMode();
 const redis = createClient({ url:process.env.REDIS_URL });
 redis.on('error', () => console.error('worker_valkey_error'));
 await redis.connect();
-await redis.set('push:vapid',JSON.stringify(webpush.generateVAPIDKeys()),{ NX:true });
-const vapid = JSON.parse(await redis.get('push:vapid'));
-webpush.setVapidDetails('mailto:register@example.invalid',vapid.publicKey,vapid.privateKey);
+const publicDemo = process.env.D3_PUBLIC_DEMO === '1';
+if (!publicDemo) {
+  await redis.set('push:vapid',JSON.stringify(webpush.generateVAPIDKeys()),{ NX:true });
+  const vapid = JSON.parse(await redis.get('push:vapid'));
+  webpush.setVapidDetails('mailto:register@example.invalid',vapid.publicKey,vapid.privateKey);
+}
 
 const anchorPath = '/attestations/signing-key.pem';
 try {
@@ -124,7 +127,7 @@ async function deadLetter(connection,key,task,attempts) {
   if (result.rowCount) console.error(JSON.stringify({ event:'jobs_dead_letter',task,attempts }));
 }
 const tasks = {
-  signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()'),
+  signatures,anchors,...(publicDemo?{}:{notifications}),expire:() => db.query('select app.expire_transfers()'),
   oversight:() => db.query('select app.refresh_oversight()'),
   imports:importTasks(db,importDb),
   documents:documentTasks(db),

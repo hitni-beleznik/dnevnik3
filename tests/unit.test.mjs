@@ -85,3 +85,11 @@ test('decodes Serbian CSV exports in UTF-8, Windows-1250, Windows-1251 and CP852
   ];
   for (const [encoding,bytes,csv] of cases) assert.deepEqual(decodeCsv(bytes),{csv,encoding});
 });
+
+test('production rejects public demo mode while the default is off',async () => {
+  const { assertRuntimeMode } = await import('../packages/domain/test-switches.mjs');
+  assert.doesNotThrow(() => assertRuntimeMode({},false));
+  assert.doesNotThrow(() => assertRuntimeMode({ D3_PUBLIC_DEMO:'0' },false));
+  assert.doesNotThrow(() => assertRuntimeMode({ D3_PUBLIC_DEMO:'1' },true));
+  assert.throws(() => assertRuntimeMode({ D3_PUBLIC_DEMO:'1' },false),/D3_PUBLIC_DEMO/);
+});

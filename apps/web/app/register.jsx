@@ -3,7 +3,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { liveQuery } from 'dexie';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { fallbackLogin,api,bindStaffSession,currentPush,disablePush,finishEid,login,renewGrant,sharedWrite,startEid,subscribeToPush,sync } from './client.mjs';
+import { fallbackLogin,api,bindStaffSession,currentPush,demoLogin,disablePush,finishEid,login,renewGrant,sharedWrite,startEid,subscribeToPush,sync } from './client.mjs';
 import { db,forgetAccount,operations,queue,save,saved } from './local.mjs';
 import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
@@ -19,6 +19,7 @@ import { ClassOffice,Consultations,ChildNotifications } from './m3-class.jsx';
 import { StudentData } from './m4-card.jsx';
 import { SchoolContext } from './m4-context.jsx';
 import { Oversight } from './m5-oversight.jsx';
+import { DemoPicker } from './public-demo.jsx';
 import { SchoolOffice } from './m3-office.jsx';
 
 const identity = text => text;
@@ -44,7 +45,6 @@ function useText() {
   useEffect(() => {
     document.title = latin ? 'Dnevnik3' : 'Дневник3';
     document.documentElement.lang = latin ? 'sr-Latn' : 'sr';
-    document.querySelector('#demo-ribbon').textContent = latin ? 'DEMO · Izmišljeni podaci' : 'DEMO · Измишљени подаци';
   },[latin]);
   return [latin ? translate : identity,latin,(persist = true) => setLatin(previous => {
     if (persist) localStorage.setItem('dnevnik-script',previous ? 'cyrillic' : 'latin');
@@ -81,7 +81,7 @@ export default function Register() {
   const syncFlight = useRef(false);
   const officeResource=useResource('staff',account&&plane==='staff'&&snapshot?.office?'/school-office':null);
   const oversight=useResource('staff',account&&plane==='staff'?'/oversight':null);
-  const eid=useResource('staff',ready&&plane==='staff'?'/auth/eid':null);
+  const eid=useResource('staff',ready&&!origins.publicDemo&&plane==='staff'?'/auth/eid':null);
   const [schoolChoice,setSchoolChoice]=useState('');
   const [yearChoice,setYearChoice]=useState('');
   const [classChoice,setClassChoice]=useState('');
@@ -143,11 +143,24 @@ export default function Register() {
     }
     window.addEventListener('hashchange',onFragment);
     navigate({ view:location.hash==='#security'?'security':'home' },{ replace:true,reset:true });
-    fetch('/plane-config.json').then(response => response.json()).then(config => {
-      if (active) setOrigins(config);
-    }).catch(() => {});
     async function boot() {
+      const config = await fetch('/plane-config.json',{signal:AbortSignal.timeout(2500)}).then(response=>response.json()).catch(()=>({}));
+      if (!active) return;
+      setOrigins(config);
       setPlane(current);
+      if (config.publicDemo) {
+        if (url.searchParams.get('script') === 'latin') {
+          setLatin(true);
+          localStorage.setItem('dnevnik-script','latin');
+        }
+        goHome();
+        if (current === 'parent' && url.searchParams.get('demo') === 'parent') {
+          history.replaceState(history.state,'','/?plane=parent');
+          await signInDemo('parent',current);
+        }
+        if (active) setReady(true);
+        return;
+      }
       setLink(key ?? '');
       setOffline(!navigator.onLine);
       if (!key) {
@@ -244,14 +257,14 @@ export default function Register() {
   },[refresh]);
 
   useEffect(() => {
-    if (!account) return;
+    if (!account || account.demo) return;
     let active = true;
     api(plane,'/me/preferences').then(prefs => { if (active) setLatin(prefs.locale === 'sr-Latn'); }).catch(() => {});
     return () => { active = false; };
   },[account,plane,setLatin]);
 
   useEffect(() => {
-    if (!account?.shared) return;
+    if (!account?.shared || account.demo) return;
     let timer;
     let last = Date.now();
     const expire = () => {
@@ -277,9 +290,42 @@ export default function Register() {
     return () => { clearTimeout(timer); events.forEach(event => window.removeEventListener(event,reset)); };
   },[account,plane,setAccount]);
 
+  useEffect(() => {
+    document.querySelector('#demo-ribbon').textContent = t(account?.demo
+      ? 'DEMO · Измишљени подаци · Пријава до 60 минута'
+      : 'DEMO · Измишљени подаци');
+  },[account?.demo,t]);
+
+  useEffect(() => {
+    if (!account?.demo) return;
+    const timer = setTimeout(() => {
+      setAccount(undefined);
+      setSnapshot(undefined);
+      setCard(undefined);
+      setMessage(messages.session_required);
+      goHome();
+    },Math.max(0,Date.parse(account.expiresAt)-Date.now()));
+    return () => clearTimeout(timer);
+  },[account,setAccount]);
+
+  async function signInDemo(role,current=plane) {
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await demoLogin(current,role);
+      setSnapshot(undefined);
+      setCard(undefined);
+      setSavedEntry('');
+      goHome();
+      setAccount(next);
+    } catch (error) {
+      setMessage(messages[error.message] || 'Пробна пријава није довршена. Покушајте поново.');
+    } finally { setBusy(false); }
+  }
+
   async function changeScript() {
-    toggleScript(!shared && !account?.shared);
-    if (!account) return;
+    toggleScript(origins.publicDemo || (!shared && !account?.shared));
+    if (!account || account.demo) return;
     try {
       await api(plane,'/me/locale',{ method:'POST',body:{ locale:latin ? 'sr-Cyrl' : 'sr-Latn' } });
     } catch { setMessage('Писмо за е-пошту није сачувано. Покушајте поново.'); }
@@ -409,12 +455,14 @@ export default function Register() {
           <span>{syncLabel}</span>
         </button>}
         <button className="plain script" onClick={changeScript} aria-label={latin?'Ћирилица':'Latinica'}>{latin?'Ћир':'Lat'}</button>
-        {account && <button className="plain square" aria-label={t('Безбедност')} onClick={()=>navigate({ view:'security' })}><Shield size={20}/></button>}
+        {account && !account.demo && <button className="plain square" aria-label={t('Безбедност')} onClick={()=>navigate({ view:'security' })}><Shield size={20}/></button>}
+        {account?.demo && <button className="plain square" aria-label={t('Одјави ме')} onClick={logout}><LogOut size={20}/></button>}
       </nav>
     </div></header>
     <main className={account?'shell':'shell login-shell'}>
       {notice && <div className="notice" role="status">{t(notice)}</div>}
       {!ready ? <p className="muted">{t('Учитавање…')}</p> : !account ?
+        origins.publicDemo ? <DemoPicker t={t} latin={latin} plane={plane} origins={origins} busy={busy} signIn={signInDemo}/> :
         <section className="panel login">
           <div className="icon-tile"><KeyRound size={25}/></div>
           <p className="context">{t(plane==='staff'?'За наставнике':'За родитеље и ученике')}</p>
@@ -436,9 +484,9 @@ export default function Register() {
           </details>
           <a href={plane==='staff'?(origins.parent || '') + '/?plane=parent':(origins.staff || '') + '/'}>{t(plane==='staff'?'Пријава за родитеље':'Пријава за наставнике')}</a>
         </section> : <>
-          {offline && plane==='staff' && (account.shared ? <div className="notice" role="status">{t('На дељеном рачунару је за упис потребна веза.')}</div> :
+          {offline && plane==='staff' && (account.shared ? <div className="notice" role="status">{t(account.demo?'За упис у пробни дневник потребна је веза.':'На дељеном рачунару је за упис потребна веза.')}</div> :
             <OfflineNotice t={t} serverDown={typeof navigator !== 'undefined' && navigator.onLine}/>)}
-          {view==='security' ? <Security t={t} plane={plane} account={account} eid={eid.data?.enabled} onBack={()=>back({ view:'home' })} logout={logout} onClosed={async text => {
+          {view==='security' && !account.demo ? <Security t={t} plane={plane} account={account} eid={eid.data?.enabled} onBack={()=>back({ view:'home' })} logout={logout} onClosed={async text => {
               if (!account.shared) {
                 await db.state.delete('account:' + plane);
                 if (plane==='parent') await db.state.delete('key:parent');

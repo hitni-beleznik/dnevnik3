@@ -51,6 +51,7 @@ x-app: &app
     MAIL_LINK_KEY: ${MAIL_LINK_KEY:-}
     REDIS_URL: redis://valkey:6379
     AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
+    D3_PUBLIC_DEMO: "${D3_PUBLIC_DEMO:-0}"
     DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-}"
   depends_on:
     pgbouncer:
@@ -67,6 +68,7 @@ services:
       context: .
       dockerfile: packages/db/Dockerfile
     environment:
+      D3_PUBLIC_DEMO: "${D3_PUBLIC_DEMO:-0}"
       POSTGRES_PASSWORD: local-demo-admin
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     volumes:
@@ -144,6 +146,7 @@ services:
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
       PARENT_ORIGIN: ${PARENT_ORIGIN:-http://parent.localhost:${WEB_PORT:-3000}}
+      D3_PUBLIC_DEMO: "${D3_PUBLIC_DEMO:-0}"
       DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-}"
     depends_on: [api-staff, api-parent]
     networks: [front, ingress]

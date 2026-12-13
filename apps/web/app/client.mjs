@@ -22,6 +22,14 @@ export async function api(plane,path,{ method='GET',body,session=staffSession }=
   return result;
 }
 
+export async function demoLogin(plane,role) {
+  const device = await newDevice();
+  const account = await api(plane,'/auth/demo',{method:'POST',session:null,
+    body:{role,device:device.id,publicKey:device.publicKey}});
+  sharedDevices.set(account,{device,seq:0,pending:null});
+  return account;
+}
+
 export async function login(plane,link,invite,shared = false) {
   const challenge = await api(plane,'/auth/passkey/options',{ method:'POST',body:{ link,invite,shared } });
   shared ||= challenge.hardware ?? false;

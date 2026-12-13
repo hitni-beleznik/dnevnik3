@@ -26,7 +26,10 @@ export function mailText(kind, secret, locale) {
 }
 
 export function mailTasks(db, deadLetter) {
-  const transport = nodemailer.createTransport({
+  const publicDemo = process.env.D3_PUBLIC_DEMO === '1';
+  const transport = nodemailer.createTransport(publicDemo ? {
+    host:'mailpit',port:1025,ignoreTLS:true,connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000,
+  } : {
     host:process.env.SMTP_HOST,port:Number(process.env.SMTP_PORT ?? 587),secure:process.env.SMTP_SECURE === '1',
     requireTLS:process.env.SMTP_REQUIRE_TLS !== '0',connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000,
     ...(process.env.SMTP_USER ? { auth:{ user:process.env.SMTP_USER,pass:process.env.SMTP_PASSWORD } } : {}),

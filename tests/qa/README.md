@@ -87,3 +87,14 @@ QA_TOUR=1 PUBLIC_ORIGIN=http://localhost:3000 PARENT_ORIGIN=http://parent.localh
 This needs the Chromium build of Playwright 1.58.2 (`npx playwright install chromium`), or run the same command inside the pinned Playwright image with the Docker socket mounted, as `run.sh` does.
 
 `manual/parents-rate.mjs` reproduces BUG-001 (shared request limit) on the same demo stack.
+
+
+The public demo acceptance suite runs on its own disposable stack. It captures
+Cyrillic and Latin screenshots at 320, 412 and 1440 px, and runs the reset against
+the same deployment after a test write.
+
+```bash
+QA_PUBLIC_DEMO=1 D3_RUN_ID=eval-qa D3_DEMO_NETWORK_PREFIX=10.214.83 QA_WEB_PORT=43279 pnpm qa
+```
+
+See [Public demo](../../deploy/public-demo.md) for deployment settings.

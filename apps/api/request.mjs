@@ -16,12 +16,14 @@ export class Failure extends Error {
 }
 
 export function security({ plane, redis, db }) {
-  const cookie = sessionCookie(plane);
+  const demo = process.env.D3_PUBLIC_DEMO === '1';
+  const cookie = sessionCookie(plane,demo);
+  const sessionToken = demo ? z.string().regex(/^demo-[0-9a-f]{64}$/) : token;
   function authenticate(request) {
     const value = request.headers.cookie?.split(';').map(part => part.trim())
       .find(part => part.startsWith(cookie + '='))?.slice(cookie.length + 1);
     const [session, secret, ...rest] = value?.split('.') ?? [];
-    if (!z.uuid().safeParse(session).success || !token.safeParse(secret).success || rest.length) {
+    if (!z.uuid().safeParse(session).success || !sessionToken.safeParse(secret).success || rest.length) {
       throw new Failure(401, 'session_required');
     }
     const expected = request.headers['x-dnevnik3-session'];
@@ -59,7 +61,8 @@ export function security({ plane, redis, db }) {
   }
   async function identityRate({ user_id,device_id }) {
     await Promise.all([
-      rate('request:account', user_id, 300),
+      // Public visitors share the synthetic identity, but each has a different device.
+      ...(demo ? [] : [rate('request:account', user_id, 300)]),
       rate('request:device', device_id, 300),
     ]);
   }

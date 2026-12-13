@@ -1,5 +1,6 @@
 import { assertRuntimeMode } from '../packages/domain/test-switches.mjs';
 import { createServer,request as upstreamRequest } from 'node:http';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { apiBodyLimit, jispBodyLimit, photoBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
 import { requestPath, staticFile } from './static.mjs';
@@ -20,6 +21,9 @@ const csp = [
 ].join('; ');
 const staffOrigin = new URL(process.env.PUBLIC_ORIGIN || 'http://localhost:3000');
 const parentOrigin = new URL(process.env.PARENT_ORIGIN || staffOrigin);
+const publicDemo = process.env.D3_PUBLIC_DEMO === '1';
+const demoProxy = process.env.D3_DEMO_PROXY_IP;
+if (publicDemo && demoProxy && !isIP(demoProxy)) throw new Error('D3_DEMO_PROXY_IP must be an IP address');
 const splitHosts = staffOrigin.host !== parentOrigin.host;
 if (staffOrigin.protocol==='https:' && staffOrigin.hostname===parentOrigin.hostname) {
   throw new Error('Configured HTTPS planes require separate hostnames');
@@ -33,7 +37,7 @@ function proxy(req,res,hostname,path) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   if (hostname === 'api-staff' || hostname === 'api-parent') {
-    const sessionName = sessionCookie(hostname.slice(4)) + '=';
+    const sessionName = sessionCookie(hostname.slice(4),publicDemo) + '=';
     const names = path==='/api/v1/auth/eid/finish' ? [sessionName,'__Host-dnevnik3-eid='] : [sessionName];
     const cookies = req.headers.cookie?.split(';').map(value=>value.trim())
       .filter(value=>names.some(name=>value.startsWith(name)));
@@ -43,7 +47,11 @@ function proxy(req,res,hostname,path) {
     const cookie=req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith('d3-eid-mock='));
     if (cookie) headers.cookie=cookie;
   }
-  headers['x-forwarded-for'] = req.socket.remoteAddress;
+  const peer = req.socket.remoteAddress;
+  // A local reverse proxy must overwrite the forwarding header with the client IP.
+  // Ignore client-supplied forwarding headers on direct connections.
+  const forwarded = publicDemo && demoProxy === peer ? req.headers['x-forwarded-for'] : undefined;
+  headers['x-forwarded-for'] = isIP(forwarded ?? '') ? forwarded : peer;
   const outgoing = upstreamRequest({ hostname,port:8080,path,method:req.method,headers,timeout:14000 },incoming => {
     res.writeHead(incoming.statusCode,incoming.headers);
     incoming.pipe(res);
@@ -63,8 +71,8 @@ createServer(async (req,res) => {
   res.setHeader('content-security-policy',apiCsp);
   const path = requestPath(req.url);
   if (!path) return res.writeHead(404).end();
-  if (process.env.DEMO_TEST_PUSH === '1' && path.startsWith('/__test/push/')) return proxy(req,res,'push-sink',req.url);
-  if (process.env.DEMO_TEST_EID==='1'&&process.env.DEMO_TEST_PUSH==='1'&&path==='/__test/eid/authorize')
+  if (!publicDemo && process.env.DEMO_TEST_PUSH === '1' && path.startsWith('/__test/push/')) return proxy(req,res,'push-sink',req.url);
+  if (!publicDemo && process.env.DEMO_TEST_EID==='1'&&process.env.DEMO_TEST_PUSH==='1'&&path==='/__test/eid/authorize')
     return proxy(req,res,'eid-mock',req.url);
   const host = req.headers.host;
   if (splitHosts && host===parentOrigin.host && path==='/' && req.method==='GET') {
@@ -76,7 +84,7 @@ createServer(async (req,res) => {
   }
   if (path === '/plane-config.json' && req.method === 'GET') {
     res.writeHead(200,{ 'content-type':'application/json','cache-control':'no-store' });
-    return res.end(JSON.stringify({ staff:staffOrigin.origin,parent:parentOrigin.origin }));
+    return res.end(JSON.stringify({ staff:staffOrigin.origin,parent:parentOrigin.origin, ...(publicDemo ? {publicDemo} : {}) }));
   }
   for (const [prefix,plane,origin] of [['/api/v1','staff',staffOrigin],['/papi/v1','parent',parentOrigin]]) {
     if (path !== prefix && !path.startsWith(prefix + '/')) continue;

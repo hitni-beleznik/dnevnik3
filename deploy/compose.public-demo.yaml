@@ -1,0 +1,37 @@
+x-api-demo: &api-demo
+  D3_DEMO_WEB_IP: ${D3_DEMO_NETWORK_PREFIX}.30
+
+services:
+  api-staff:
+    environment: *api-demo
+  api-parent:
+    environment: *api-demo
+  web:
+    networks: !override
+      front:
+        ipv4_address: ${D3_DEMO_NETWORK_PREFIX}.30
+      ingress: {}
+    environment:
+      D3_DEMO_PROXY_IP: ${D3_DEMO_PROXY_IP:-}
+  worker:
+    networks: !override [data, front, render]
+  mailpit:
+    networks: !override [front]
+    ports: !reset []
+networks:
+  data:
+    ipam:
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX:?Set a free 10.214.x prefix}.0/28"}]
+  front:
+    ipam:
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX}.16/28"}]
+  render:
+    ipam:
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX}.32/28"}]
+  egress:
+    internal: true
+    ipam:
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX}.48/28"}]
+  ingress:
+    ipam:
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX}.64/28"}]
