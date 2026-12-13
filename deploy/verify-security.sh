@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+command -v rg >/dev/null || { echo 'Missing prerequisite: ripgrep (rg). Install it, see README.' >&2; exit 1; }
+
 reject_matches() {
   local result=0
   rg -l "$@" || result=$?

@@ -4,7 +4,7 @@
 
 ## Покретање
 
-Потребни су Docker и Docker Compose. За аутоматску проверу потребни су и Node.js 22, pnpm, GnuPG, OpenSSL, curl и xxd.
+Потребни су Docker и Docker Compose. За аутоматску проверу потребни су и Node.js 22, pnpm, GnuPG, OpenSSL, curl, xxd и ripgrep (`rg`).
 
 ```sh
 export MAIL_LINK_KEY=$(openssl rand -hex 32)
