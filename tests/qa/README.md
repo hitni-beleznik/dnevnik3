@@ -1,6 +1,6 @@
 # QA suite
 
-End-to-end cases for the M1, M2, M3 and M4 flows, written by a tester from a different vendor than the author. One spec per flow:
+End-to-end cases for the M1 to M5 flows, written by a tester from a different vendor than the author. One spec per flow:
 
 | spec | flow |
 | --- | --- |
@@ -34,6 +34,8 @@ End-to-end cases for the M1, M2, M3 and M4 flows, written by a tester from a dif
 | `m4-s06-card-photo.spec.mjs` | S06 student card: photo re-encoding and metadata, refused uploads, who reads a photo on both planes, card data by role, the card on the screen |
 | `m4-context-keys.spec.mjs` | CTX school, year and class switcher for staff of several schools; KEY-E1c one person with two roles in the key approval |
 | `m4-visual-sweep.spec.mjs` | VIS4 every M4 screen in both scripts with 30 pupils, 16 subjects, 40 teachers and a 100-character school name; pictures and measurements in `<QA_OUTPUT>/m4-sweep/` |
+| `m5.spec.mjs` | M5 cases written by the author (oversight roles, switcher at 320 and 412 px, codebook publish and adoption, signed exchange, eID link and sign-in, screenshots) |
+| `m5-review.spec.mjs` | S35 region scoping with a 35-route role sweep and the CSV, S36 disclosure control on real numbers, S37 codebook rules and the adopted minimum, JISP tamper, replay and role cases, eID link and sign-in attacks (`QA_EID=1`), FN top bar at 320 and 412 px |
 
 ## Run
 
