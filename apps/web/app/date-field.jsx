@@ -10,7 +10,7 @@ const monthStart = value => new Date(value.slice(0,7) + '-01T00:00:00Z');
 const monthAt = (date, offset) => new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+offset,1));
 const monthLabel = new Intl.DateTimeFormat('sr-Cyrl',{ month:'long',year:'numeric',timeZone:'UTC' });
 
-export function DateField({ t }) {
+export function DateField({ t,onDate }) {
   const [value,setValue] = useState(today);
   const [month,setMonth] = useState(() => monthStart(value));
   const [open,setOpen] = useState(false);
@@ -21,8 +21,13 @@ export function DateField({ t }) {
   const days = monthAt(month,1);
   days.setUTCDate(0);
 
+  function update(date) {
+    setValue(date);
+    onDate?.(date);
+  }
+
   function close(date) {
-    if (date) setValue(date);
+    if (date) update(date);
     setOpen(false);
     button.current?.focus();
   }
@@ -36,7 +41,7 @@ export function DateField({ t }) {
     <div className="date-mobile">
       <span aria-hidden="true">{displayDate(value)}<CalendarDays size={17}/></span>
       <input type="date" lang="sr" aria-labelledby={id} value={value}
-        onChange={event => { if (event.target.value) setValue(event.target.value); }}/>
+        onChange={event => { if (event.target.value) update(event.target.value); }}/>
     </div>
     <input type="hidden" name="date" value={value}/>
     <button className="date-desktop" ref={button} type="button" aria-labelledby={id + ' ' + id + '-value'}

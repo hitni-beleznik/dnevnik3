@@ -20,15 +20,19 @@ export async function forgetAccount(plane,session) {
   });
 }
 
+export async function newDevice() {
+  const pair = await crypto.subtle.generateKey({ name:'ECDSA',namedCurve:'P-256' },false,['sign','verify']);
+  return {
+    id:crypto.randomUUID(),key:pair.privateKey,
+    publicKey:base64url(await crypto.subtle.exportKey('spki',pair.publicKey)),
+  };
+}
+
 export async function deviceFor(plane,user) {
   const key = plane === 'staff' ? 'key:staff:' + user : 'key:parent';
   const prior = await saved(key);
   if (prior) return prior;
-  const pair = await crypto.subtle.generateKey({ name:'ECDSA',namedCurve:'P-256' },false,['sign','verify']);
-  const device = {
-    id:crypto.randomUUID(),key:pair.privateKey,
-    publicKey:base64url(await crypto.subtle.exportKey('spki',pair.publicKey)),
-  };
+  const device = await newDevice();
   return db.transaction('rw',db.state,async () => {
     const current = await saved(key);
     if (current) return current;

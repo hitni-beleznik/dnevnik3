@@ -1,5 +1,19 @@
+async function precache() {
+  const cache = await caches.open(CACHE);
+  for (const delay of [150,500,1500]) {
+    try {
+      await cache.addAll(ASSETS);
+      return;
+    } catch {
+      // A network switch aborts the whole batch. Retry while this worker is installing.
+      await new Promise(resolve => setTimeout(resolve,delay));
+    }
+  }
+  await cache.addAll(ASSETS);
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(precache().then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(Promise.all([

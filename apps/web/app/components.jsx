@@ -4,6 +4,7 @@ import { ArrowLeft,BookOpen,CalendarDays,Check,ChevronRight,ClipboardList,CloudO
 import * as Tabs from '@radix-ui/react-tabs';
 
 export const name = pupil => pupil.first_name + ' ' + pupil.last_name;
+import { MinimumWarning } from './m2-minimum.jsx';
 import { DateField, displayDate, today } from './date-field.jsx';
 export { displayDate };
 const statuses = { unresolved:'Нерешено',justified:'Оправдано',unjustified:'Неоправдано' };
@@ -13,19 +14,38 @@ export function Back({ t,onClick }) {
   return <button type="button" className="back" onClick={onClick}><ArrowLeft size={17}/>{t('Назад')}</button>;
 }
 
-export function Overview({ t,assignments,onSelect }) {
+export function Overview({ t,assignments,rosters,onSelect,onStaffView }) {
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
     {!assignments.length && <div className="panel">{t('Још немате одељења. Координатор школе вас додаје.')}</div>}
+    <div className="actions">
+      <button onClick={()=>onStaffView('discipline')}>{t('Дисциплински поступци')}</button>
+      <button onClick={()=>onStaffView('changes')}>{t('Захтеви за измену')}</button>
+    </div>
     <div className="assignment-grid">{assignments.map(entry => <section key={entry.id} className="panel class-card">
       <div className="class-top"><div className="icon-tile"><BookOpen size={22}/></div>
       {entry.class_teacher && <span className="badge accent">{t('Разредни старешина')}</span>}</div>
-      <h2>{entry.label}</h2><p>{t(entry.subject)}</p>
+      <h2>{entry.label}</h2><p>{t(entry.subject)}{entry.group_name && ' · '+t(entry.group_name)}</p>
+      <MinimumWarning t={t} entry={entry} pupils={rosters.find(row=>row.assignment===entry.id)?.pupils??[]}/>
       <div className="actions">
         <button className="primary" onClick={() => onSelect(entry,'lesson')}><Plus size={17}/>{t('Упиши час')}</button>
         <button onClick={() => onSelect(entry,'roster')}><Users size={17}/>{t('Именик')}</button>
+        <button onClick={() => onSelect(entry,'log')}><BookOpen size={17}/>{t('Дневник')}</button>
       </div>
+      <details className="class-more"><summary>{t('Одељење и предмет')}</summary>
+        <div className="actions">
+          <button onClick={()=>onSelect(entry,'tests')}>{t('Писмени задаци')}</button>
+          <button onClick={()=>onSelect(entry,'homework')}>{t('Домаћи задаци')}</button>
+          <button onClick={()=>onSelect(entry,'report')}>{t('Извештај о часовима')}</button>
+          <button onClick={()=>onSelect(entry,'term')}>{t('Предлози закључних оцена')}</button>
+          {entry.class_teacher && <>
+            <button onClick={()=>onSelect(entry,'absences')}>{t('Правдање изостанака')}</button>
+            <button onClick={()=>onSelect(entry,'council')}>{t('Одељењско веће')}</button>
+            <button onClick={()=>onSelect(entry,'discipline')}>{t('Поступци у одељењу')}</button>
+          </>}
+        </div>
+      </details>
     </section>)}</div>
   </>;
 }
@@ -37,11 +57,17 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
   const [block,setBlock] = useState(false);
   const [busy,setBusy] = useState(false);
   const [topic,setTopic] = useState('');
+  const [date,setDate] = useState(today);
+  const [overridden,setOverridden] = useState(null);
+  const alphabetical = [...pupils].sort((a,b)=>(a.last_name+' '+a.first_name).localeCompare(b.last_name+' '+b.first_name,'sr'));
+  const schoolWeek = day => Math.floor((Date.parse(day)+3*86400000)/(7*86400000));
+  const firstMonitor = alphabetical.length ? (2*Math.max(0,schoolWeek(date)-schoolWeek(entry.starts_on??date))) % alphabetical.length : 0;
+  const monitors = overridden ?? alphabetical.slice(firstMonitor).concat(alphabetical.slice(0,firstMonitor)).slice(0,2).map(pupil=>pupil.id);
   async function submit(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setBusy(true);
-    try { await onSave({ type:'lesson',assignment:entry.id,date:data.get('date'),period,block,topic,absences }); }
+    try { await onSave({ type:'lesson',assignment:entry.id,date:data.get('date'),period,block,topic,absences,monitors:monitors.filter(id=>pupils.some(pupil=>pupil.id===id)),shift:data.get('shift')??undefined }); }
     finally { setBusy(false); }
   }
   function toggle(id) {
@@ -51,17 +77,32 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.currentTarget.requestSubmit(); }
   }}>
     <Back t={t} onClick={onBack}/>
-    <div className="heading"><div><p className="context">{entry.label} · {t(entry.subject)}</p><h1>{t('Нови час')}</h1></div></div>
+    <div className="heading"><div><p className="context">{entry.label} · {t(entry.subject)}{entry.group_name && ' · '+t(entry.group_name)}</p><h1>{t('Нови час')}</h1></div></div>
     <div className="panel stack">
       <div className="form-row">
-        <DateField t={t}/>
+        <DateField t={t} onDate={value=>{ setDate(value);setOverridden(null); }}/>
         <label>{t('Час *')}<input type="number" min="0" max={block ? '11':'12'} name="period" required value={period}
           onChange={event => setPeriod(event.currentTarget.value === '' ? '' : Number(event.currentTarget.value))}/></label>
+        {entry.shift==null && <label>{t('Смена *')}<select name="shift" required>
+          <option value="morning">{t('Пре подне')}</option><option value="afternoon">{t('После подне')}</option>
+        </select></label>}
         <label className="check"><input type="checkbox" checked={block} onChange={event => setBlock(event.target.checked)}/>{t('Блок час')}</label>
       </div>
       <label>{t('Наставна јединица *')}<textarea required maxLength={300} rows={3}
         value={topic} onChange={event => setTopic(event.target.value)} />
         <small className="counter">{topic.length}/300</small></label>
+      {!!pupils.length && <details>
+        <summary>{t('Редари')} · {monitors.filter(id=>pupils.some(pupil=>pupil.id===id)).map(id=>t(name(pupils.find(pupil=>pupil.id===id)))).join(', ') || '—'}</summary>
+        <div className="form-row">{[0,1].map(index=><label key={index}>{t(index===0?'Први редар':'Други редар')}
+          <select value={monitors[index]??''} onChange={event=>{
+            const next = [...monitors];
+            next[index] = event.target.value;
+            setOverridden(next);
+          }}>
+            <option value="">{t('Без редара')}</option>
+            {alphabetical.map(pupil=><option disabled={pupil.id===monitors[1-index]} key={pupil.id} value={pupil.id}>{t(name(pupil))}</option>)}
+          </select></label>)}</div>
+      </details>}
     </div>
     <section className="panel">
       <div className="split"><div><h2>{t('Изостанци')}</h2><p className="muted" aria-live="polite">
@@ -126,7 +167,7 @@ export function GradeTimeline({ t,grades }) {
   const subjects = [...new Set(grades.map(grade => grade.subject || grade.subject_name || 'Предмет'))];
   const months = [9,10,11,12,1,2,3,4,5,6,7,8];
   const monthLabels = ['IX','X','XI','XII','I','II','III','IV','V','VI','VII','VIII'];
-  const chip = grade => <abbr key={grade.id} className={'grade grade-' + grade.value}
+  const chip = grade => <abbr key={grade.id} className={'grade grade-' + grade.value + (grades.some(row=>row.corrects_grade_id===grade.id)?' superseded-mark':'')}
     title={t(kinds[grade.kind] || 'Оцена') + ', ' + displayDate(grade.graded_on)}
     aria-label={t('Оцена') + ' ' + (grade.value ?? t(grade.descriptive)) + ', ' + t(kinds[grade.kind] || 'Оцена') + ', ' + displayDate(grade.graded_on)}>{grade.value ?? t(grade.descriptive)}{grade.pending && ' *'}</abbr>;
   return <>

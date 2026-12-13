@@ -1,9 +1,11 @@
 import { startAuthentication,startRegistration } from '@simplewebauthn/browser';
-import { uuid } from '../../../packages/domain/write.mjs';
-import { fromBase64url, sign } from '../../../packages/sync/signature.mjs';
-import { deviceFor,saved,save,operations,db } from './local.mjs';
+import { v7 } from 'uuid';
+import { payload as writePayload,uuid } from '../../../packages/domain/write.mjs';
+import { fromBase64url, sign,signatureMessage } from '../../../packages/sync/signature.mjs';
+import { deviceFor,newDevice,saved,save,operations,db } from './local.mjs';
 
 let staffSession;
+const sharedDevices = new WeakMap();
 export function bindStaffSession(session) { staffSession = session; }
 
 export async function api(plane,path,{ method='GET',body,session=staffSession }={}) {
@@ -20,20 +22,27 @@ export async function api(plane,path,{ method='GET',body,session=staffSession }=
   return result;
 }
 
-export async function login(plane,link,invite) {
-  const challenge = await api(plane,'/auth/passkey/options',{ method:'POST',body:{ link,invite } });
+export async function login(plane,link,invite,shared = false) {
+  const challenge = await api(plane,'/auth/passkey/options',{ method:'POST',body:{ link,invite,shared } });
   const start = challenge.mode === 'registration' ? startRegistration : startAuthentication;
   const response = await start({ optionsJSON:challenge.options });
   const handle = challenge.mode === 'registration' ? challenge.options.user.id : response.response.userHandle;
   const user = plane === 'staff' ? uuid.parse(new TextDecoder().decode(fromBase64url(handle))) : undefined;
-  const device = await deviceFor(plane,user);
+  const device = shared ? await newDevice() : await deviceFor(plane,user);
   const account = await api(plane,'/auth/passkey/verify',{ method:'POST',body:{
     attempt:challenge.attempt,response,invite,device:device.id,publicKey:device.publicKey,
     deviceProof:await sign(device.key,challenge.options.challenge),
     label:/Android|iPhone|Mobile/.test(navigator.userAgent) ? 'Телефон' : 'Рачунар',
   } });
-  if (plane === 'staff') await renewGrant(account);
-  await save('account:' + plane,account);
+  if (account.shared) {
+    sharedDevices.set(account,{ device,seq:0,pending:null });
+    if (plane === 'staff') await api(plane,'/devices',{ method:'POST',session:account.session,
+      body:{ device:account.device,publicKey:device.publicKey } });
+  } else {
+    if (plane === 'staff') await renewGrant(account);
+    await save('account:' + plane,account);
+    navigator.serviceWorker?.register('/sw.js').catch(() => {});
+  }
   return account;
 }
 
@@ -46,7 +55,34 @@ export async function renewGrant(account) {
   await save('grant:' + account.device,{ ...grant,clockOffset:typeof issued === 'number' ? issued - Date.now() : 0 });
   await save('grantRenewed:' + account.device,Date.now());
 }
+export async function sharedWrite(account,assignment,input) {
+  const state = sharedDevices.get(account);
+  if (!state || state.busy) throw new Error('shared_busy');
+  const push = async operation => (await api('staff','/sync/push',{ method:'POST',session:account.session,
+    body:{ operations:[operation] } })).results[0];
+  state.busy = true;
+  try {
+    if (state.pending) {
+      const previous = state.pending;
+      const result = await push(previous);
+      state.pending = null;
+      state.seq = previous.seq;
+      if (JSON.stringify(previous.payload) === JSON.stringify(writePayload.parse(input))) return result;
+    }
+    const op = { id:v7(),school:assignment.school,year:assignment.year,device:state.device.id,
+      seq:state.seq+1,time:Math.floor(Date.now()/1000),payload:writePayload.parse(input) };
+    op.signature = await sign(state.device.key,signatureMessage(op));
+    state.pending = op;
+    const result = await push(op);
+    state.pending = null;
+    state.seq = op.seq;
+    return result;
+  } finally { state.busy = false; }
+}
+
 export async function sync(account) {
+  if (account.shared) return api('staff','/sync/pull',{ session:account.session });
+
   const device = account.device;
   const pending = (await operations(device)).filter(row => row.status === 'pending').slice(0,25);
   if (pending.length) {
