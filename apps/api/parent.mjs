@@ -20,7 +20,7 @@ const subscription = endpointInput.extend({ keys:z.strictObject({
 }) });
 const justification = z.strictObject({ school:uuid,year:uuid,absence:uuid,
   reason:z.enum(['medical','family','school_activity','other']).optional(),
-  healthDetail:z.string().trim().min(1).max(8192).optional(),
+  healthDetail:z.string().trim().min(1).refine(value=>Buffer.byteLength(value,'utf8')<=8192).optional(),
 }).refine(info => info.reason || info.healthDetail);
 
 export function pushRoutes(app,prefix,{ security,redis }) {
@@ -76,7 +76,8 @@ export function parentRoutes(app, prefix, { security }) {
     const { rows:finals } = await client.query('select * from parent_term_results where student_id=$1 order by term,subject',args);
     const { rows:behaviour } = await client.query('select * from parent_behaviour where student_id=$1 order by term',args);
     const { rows:timetable } = await client.query('select * from parent_timetable where student_id=$1 order by weekday,period_no',args);
-    return { work,finals,behaviour,timetable };
+    const { rows:revising } = await client.query('select term from parent_revising_terms where student_id=$1 order by term',args);
+    return { work,finals,behaviour,timetable,revising:revising.map(row=>row.term) };
   });
   read('/children/:id/justifications',params(['id']),async (client,request) => (await client.query(`
     select j.absence_id,j.status from parent_justification_requests j join parent_absences a

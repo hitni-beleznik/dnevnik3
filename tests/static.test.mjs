@@ -14,7 +14,7 @@ test('static paths accept ordinary assets and reject ambiguous path segments', (
 });
 
 test('static resolution confines real files, including symbolic links, to the export directory', async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'razrednik-static-'));
+  const temp = await mkdtemp(join(tmpdir(), 'dnevnik3-static-'));
   t.after(() => rm(temp, { recursive:true, force:true }));
   const root = join(await realpath(temp), 'public');
   await mkdir(root);

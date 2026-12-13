@@ -24,7 +24,7 @@ export function security({ plane, redis, db }) {
     if (!z.uuid().safeParse(session).success || !token.safeParse(secret).success || rest.length) {
       throw new Failure(401, 'session_required');
     }
-    const expected = request.headers['x-razrednik-session'];
+    const expected = request.headers['x-dnevnik3-session'];
     if (expected !== undefined && expected !== session) throw new Failure(401,'session_required');
     return [session, secret];
   }
@@ -48,8 +48,13 @@ export function security({ plane, redis, db }) {
     if (identifier) await rate(name + ':credential', identifier, limit);
   }
   async function sessionRate(keys) {
-    const [shared,active] = await redis.mGet(['shared:' + keys[0],'active:' + keys[0]]);
-    if (shared && !active) throw new Failure(401,'session_required');
+    const active = await redis.exists('active:' + keys[0]);
+    if (!active) {
+      const idle = await db.auth.query(
+        'update sessions set revoked_at=now() where id=$1 and token_hash=$2 and shared and revoked_at is null returning id',
+        [keys[0],hash(keys[1])]);
+      if (idle.rowCount) throw new Failure(401,'session_required');
+    }
     await rate('request:session', keys.join('.'), 300);
   }
   async function identityRate({ user_id,device_id }) {

@@ -140,7 +140,7 @@ test.describe('F10 disciplinary procedure',() => {
     expect(state(id).steps).toBe('notice');
   });
 
-  test.fail('F10-E17 the director can enter a part of an hour of humanitarian work, as the field offers [BUG-029]',async ({ page,context,request:http }) => {
+  test('F10-E17 the director can enter a part of an hour of humanitarian work, as the field offers [BUG-029]',async ({ page,context,request:http }) => {
     const { data,teacher,id } = await opened(http);
     await applied(http,teacher,scopeOf(data),{ type:'discipline_hearing',caseId:id,note:'Саслушање.' });
     await authenticator(context,page);
@@ -183,7 +183,7 @@ test.describe('F10 disciplinary procedure',() => {
     expect(one('select count(*)::int as n from disciplinary_steps s join disciplinary_cases c on c.id=s.case_id where c.class_id=$1',[data.classId]).n).toBe(2);
   });
 
-  test.fail('F10-E9b a case opened offline is shown as waiting, so it is not opened twice [BUG-030]',async ({ page,context,guard }) => {
+  test('F10-E9b a case opened offline is shown as waiting, so it is not opened twice [BUG-030]',async ({ page,context,guard }) => {
     await teacherSession(context,page,{ pupils:TWO });
     await page.getByText('Одељење и предмет',{ exact:true }).click();
     await button(page,'Поступци у одељењу').click();

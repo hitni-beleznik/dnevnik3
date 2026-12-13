@@ -1,4 +1,4 @@
-# Razrednik operations
+# Dnevnik3 operations
 
 The Compose deployment is a single-host synthetic demonstration. Bind the published web port to loopback. The database, pooler, APIs and Valkey use internal Docker networks. The worker delivers to approved Web Push services and the configured SMTP relay. Mailpit is loopback-only in the demo. Use unique runtime database credentials, private networks, HTTPS, protected backups, a key store and a separately administered audit publisher before using any personal data.
 
@@ -6,7 +6,7 @@ The Compose deployment is a single-host synthetic demonstration. Bind the publis
 
 - Staff one-time setup links can be issued by the coordinator through `POST /api/v1/auth/passkey/setup-links`. The worker sends the link to the verified address. Pass `recover: true` to revoke old passkeys and sessions, audit recovery, and notify the account holder. A new setup also revokes existing credentials if present. A privileged demo command bootstraps the first fixture. Links carry the token in a fragment, which is removed after page initialization.
 - Guardian invitations are issued through `POST /api/v1/guardian-invites` by a registrar authorized by PostgreSQL. The worker sends the link to the supplied onboarding address. Pre-provision the guardian's account and establish control of their address through the school's verified onboarding process before inserting an entry into `app.verified_addresses`. The demo provisions a fictional address. Redemption uses the verified address from the database, never an address submitted with the assertion. The authenticated acceptance and notification backfill commit together. The backfill covers seven days.
-- Browser sessions use distinct host-only `__Host-razrednik-staff` and `__Host-razrednik-parent` cookies with Secure, HttpOnly, SameSite=Strict and Path=/. Use separate hostnames for `PUBLIC_ORIGIN` and `PARENT_ORIGIN` and preserve Host at the TLS proxy. The public edge refuses cross-plane host/path combinations. Unauthenticated passkey routes have a coarse source ceiling and a credential or link limit where applicable. Authenticated requests are limited by session, account and device. Valkey failure prevents new authenticated requests. Redis and DB diagnostic logs contain event names and SQLSTATEs, with no request/response payload capture.
+- Browser sessions use distinct host-only `__Host-dnevnik3-staff` and `__Host-dnevnik3-parent` cookies with Secure, HttpOnly, SameSite=Strict and Path=/. Use separate hostnames for `PUBLIC_ORIGIN` and `PARENT_ORIGIN` and preserve Host at the TLS proxy. The public edge refuses cross-plane host/path combinations. Unauthenticated passkey routes have a coarse source ceiling and a credential or link limit where applicable. Authenticated requests are limited by session, account and device. Valkey failure prevents new authenticated requests. Redis and DB diagnostic logs contain event names and SQLSTATEs, with no request/response payload capture.
 
 ## Database and keys
 
@@ -22,7 +22,7 @@ The Compose deployment is a single-host synthetic demonstration. Bind the publis
 
 Set up a persistent backup destination before handling real data. In Compose, `deploy/backup.sh` takes a physical PostgreSQL base backup, validates its manifest, and waits for the required WAL archive in the `backups` volume. It prints the completed backup name. Run `deploy/restore-test.sh <backup-name>` to verify a scratch restore in a network-isolated container, rotate its request-signing key, and verify every audit stream. A local volume shares the demo host's failure domain. Keep independent backup copies and the separately published audit attestations.
 
-The web edge keeps `/healthz`, `/readyz` and `/metrics` on internal API ingress only. Scrape the staff API's `razrednik_jobs_dead_letter_total` metric. Each exhausted job writes a `jobs.jobs_dead_letter` row and emits a `jobs_dead_letter` alert. Task names and retry counts are sufficient for alert routing. Job payloads and recipients are omitted.
+The web edge keeps `/healthz`, `/readyz` and `/metrics` on internal API ingress only. Scrape the staff API's `dnevnik3_jobs_dead_letter_total` metric. Each exhausted job writes a `jobs.jobs_dead_letter` row and emits a `jobs_dead_letter` alert. Task names and retry counts are sufficient for alert routing. Job payloads and recipients are omitted.
 
 ## E-mail
 
@@ -65,3 +65,18 @@ For an independent QA shard, pass the Playwright `--project` and `--shard` flags
 ## Brand assets
 
 The bundled variable Noto Sans font has Latin, Latin Extended and Cyrillic subsets and is available offline. The font and its SIL Open Font License live in [the public font directory](../apps/web/public/fonts). The PWA and favicon assets live in [the public directory](../apps/web/public). The [brand asset directory](brand) contains Cyrillic and Latin wordmark lockups and the social preview.
+
+## Council closing and reopening
+
+Publish the school calendar before the term council. For each term, the register finds its last explicit teaching day in `calendar_days`. A school-specific entry overrides the national entry for that date. The closing window is inclusive, from 14 days before through 30 days after the last teaching day, and starts no earlier than the term itself. Date checks use Belgrade time.
+
+Under „Управљање полугодиштима”, the director requests reopening with a reason and a different coordinator approves it. Both actions must happen before the next term starts. Publish the next school year's dates to establish the deadline for term 2 after the current year ends. Reopening preserves proposals, clears the published results, records both actions in the audit chain and sends affected guardians an update.
+
+### Deferred rulebook decisions
+
+| Item | Default | Reason |
+| --- | --- | --- |
+| BUG-032, whether short checks count toward the daily and weekly limits | Count short checks | Verify the wording and applicability of the assessment rulebook for primary and secondary schools. QA case F03-E16 remains an expected failure against this default. |
+| Behaviour grading in primary grades 2–5 | Numeric, with descriptive behaviour in grade 1 | Verify the grading modes for grades 2–5 against the full rulebook text. |
+
+The admin view marks both settings „верификовати по правилнику”. To publish verified settings, add an `assessment_rules` version in `codebook_versions` with `entries.count_short_checks` (boolean) and `entries.descriptive_primary_behaviour_grades` (list of grade levels). The register uses the latest published version.

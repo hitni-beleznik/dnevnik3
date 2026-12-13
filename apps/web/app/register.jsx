@@ -9,13 +9,19 @@ import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
 
 import { AbsenceQueue,ParentJustifications } from './m2-attendance.jsx';
-import { ChangeRequests,Discipline } from './m2-discipline.jsx';
+import { ChangeRequests,CouncilAdministration,Discipline } from './m2-discipline.jsx';
 import { FamilyRecords } from './m2-family.jsx';
 import { ClassReport,Homework,LessonLog,Tests } from './m2-lessons.jsx';
 import { Activities,Assessments,Council,GradeHistory,TermGrades } from './m2-marks.jsx';
 import { Messages,QuietHours } from './m2-shared.jsx';
 
 const identity = text => text;
+function councilError(reason) {
+  const [code,start,end] = (reason ?? '').split(':');
+  if (code==='council_window') return 'Полугодиште се закључује од '+displayDate(start)+' до '+displayDate(end);
+  if (code==='council_reopen_until') return 'Полугодиште се може поново отворити до '+displayDate(start);
+  if (code==='council_calendar_missing') return 'У школском календару још нема последњег наставног дана за ово полугодиште.';
+}
 const messages = {
   offline_grant_expired:'Истекла је дозвола за рад без интернета. Пријавите се кад се веза врати.',
   session_required:'Пријава је истекла. Пријавите се поново да бисте послали сачуване уносе.',
@@ -30,7 +36,7 @@ function useText() {
   const [latin,setLatin] = useState(false);
   useEffect(() => { setLatin(localStorage.getItem('dnevnik-script') === 'latin'); },[]);
   useEffect(() => {
-    document.title = latin ? 'Razrednik' : 'Разредник';
+    document.title = latin ? 'Dnevnik3' : 'Дневник3';
     document.documentElement.lang = latin ? 'sr-Latn' : 'sr';
     document.querySelector('#demo-ribbon').textContent = latin ? 'DEMO · Izmišljeni podaci' : 'DEMO · Измишљени подаци';
   },[latin]);
@@ -259,10 +265,11 @@ export default function Register() {
       if (account.shared) {
         const result = await sharedWrite(account,scope,payload);
         if (result.status !== 'applied') {
-          setMessage('Унос није прихваћен. Проверите податке.');
+          setMessage(councilError(result.reason) ?? 'Унос није прихваћен. Проверите податке.');
           return false;
         }
         setSavedEntry(result.id);
+        if (payload.type==='lesson') setMessage('Час је уписан.');
         refresh();
         return result.id;
       }
@@ -275,7 +282,7 @@ export default function Register() {
         await renewGrant(account);
         return enqueue();
       });
-      if (payload.type==='lesson') performance.measure('razrednik:lesson-local-save',{ start });
+      if (payload.type==='lesson') performance.measure('dnevnik3:lesson-local-save',{ start });
       if (activeAccount.current !== account) return false;
       setSavedEntry(id);
       setOutbox(await operations(account.device));
@@ -324,7 +331,7 @@ export default function Register() {
     outbox.findLast(op => ['conflict','rejected'].includes(op.status) || op.skippedAbsences?.length);
   const lessonStatus = savedOp?.status;
   const unaccepted = savedOp && ['conflict','rejected'].includes(savedOp.status);
-  const notice = message || (unaccepted ? (savedOp.payload.type === 'lesson' ?
+  const notice = message || (unaccepted && councilError(savedOp.reason)) || (unaccepted ? (savedOp.payload.type === 'lesson' ?
     'Час није уписан. Проверите стање у одељку Синхронизација.' : savedOp.payload.type === 'grade' ?
     'Оцена није уписана. Проверите стање у одељку Синхронизација.' :
     'Унос није прихваћен. Проверите стање у одељку Синхронизација.') :
@@ -345,7 +352,7 @@ export default function Register() {
   return <>
     <header className="top"><div className="top-inner">
       <button className="brand plain" onClick={()=>navigate({ view:'home' })}><img src="/mark.svg" alt="" width="34" height="34"/>
-        <span>{t('Разредник')}</span></button>
+        <span>{t('Дневник3')}</span></button>
       {account && plane==='staff' && <span className="school">{t(snapshot?.assignments[0]?.school_name || 'Школски регистар')}</span>}
       <nav aria-label={t('Подешавања')}>
         {account && plane==='staff' && <button className={'sync badge ' + (conflicts?'bad':waiting||offline?'warn':'good')}
@@ -366,7 +373,8 @@ export default function Register() {
           <h1>{t(link ? ((plane==='staff'||learnerSetup)?'Подесите приступ':'Прихватите позив') : 'Пријава')}</h1>
           <p className="muted">{t(link && plane==='staff' ? 'Овај уређај ће бити ваш кључ. Без лозинке.' : 'Пријавите се кључем на овом уређају')}</p>
           <label className="check"><input type="checkbox" checked={shared} onChange={event=>setShared(event.target.checked)}/>{t('Дељени рачунар')}</label>
-          {shared && <p className="muted">{t('Пријава траје до два сата. После десет минута без активности бићете одјављени.')}</p>}
+          {shared && <><p className="muted">{t('Пријава траје до два сата. После десет минута без активности бићете одјављени.')}</p>
+            {link && <p>{t('За нови приступни кључ користите телефон или безбедносни кључ.')}</p>}</>}
           <button className="primary" disabled={busy} onClick={signIn}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Пријави ме')}</button>
           <details><summary>{t('Телефон без Google услуга')}</summary>
             <p>{t('У подешавањима телефона изаберите управљач приступним кључевима, на пример Proton Pass. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
@@ -396,6 +404,7 @@ export default function Register() {
               }
             }}/> :
             view==='changes' ? <ChangeRequests {...screen}/> :
+            view==='council-admin' ? <CouncilAdministration {...screen}/> :
             view==='discipline' ? <Discipline {...screen}/> :
             !snapshot ? <p className="muted">{t('Преузимање одељења…')}</p> :
             assignment && view==='log' ? <LessonLog {...screen}/> :
@@ -428,7 +437,7 @@ export default function Register() {
               </div>
               <RecordsTabs t={t} grades={[...pendingStudentGrades,...(card?.grades ?? []).filter(row=>!row.deleted_at)]} absences={card?.absences ?? []}/>
               <GradeHistory {...screen} grades={card?.grades??[]}/>
-            </> : <Overview t={t} assignments={snapshot.assignments} rosters={snapshot.rosters}
+            </> : <Overview t={t} admin={snapshot.admin} assignments={snapshot.assignments} rosters={snapshot.rosters}
               onStaffView={next=>navigate({ view:next })}
               onSelect={(entry,next)=>navigate({ view:next,selected:entry.id })}/>
           }

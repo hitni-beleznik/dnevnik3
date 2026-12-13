@@ -26,7 +26,7 @@ const types = { js:'text/javascript',css:'text/css',html:'text/html; charset=utf
 
 function proxy(req,res,hostname,path) {
   const headers = { host:hostname };
-  for (const name of ['origin','content-type','content-length','x-razrednik-session']) {
+  for (const name of ['origin','content-type','content-length','x-dnevnik3-session']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   if (hostname === 'api-staff' || hostname === 'api-parent') {

@@ -1,5 +1,5 @@
 {
-  "name": "@razrednik/worker",
+  "name": "@dnevnik3/worker",
   "private": true,
   "type": "module",
   "dependencies": {

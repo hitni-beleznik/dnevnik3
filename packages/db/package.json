@@ -1,5 +1,5 @@
 {
-  "name": "@razrednik/db",
+  "name": "@dnevnik3/db",
   "private": true,
   "type": "module",
   "dependencies": {

@@ -32,7 +32,7 @@ QA_KEEP=1 pnpm qa f01            # leave the stack up afterwards
 QA_REUSE=1 QA_KEEP=1 pnpm qa f01 -g "F01-E9"   # reuse that stack, one case
 ```
 
-The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`razrednik-qa`, ports 43189 and 43190), the push sink from `deploy/compose.verify.yaml`, and Chromium from the pinned Playwright image. Results go to `test-results/qa/` (log, JSON report, traces and screenshots of failures, `auto/` screenshots of the main screens, `bugs/` screenshots from the cases that reproduce a bug).
+The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`dnevnik3-qa`, ports 43189 and 43190), the push sink from `deploy/compose.verify.yaml`, and Chromium from the pinned Playwright image. Results go to `test-results/qa/` (log, JSON report, traces and screenshots of failures, `auto/` screenshots of the main screens, `bugs/` screenshots from the cases that reproduce a bug).
 
 ## Rules the suite keeps
 

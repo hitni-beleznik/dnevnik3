@@ -45,7 +45,7 @@ test.describe('F07 parent reads',() => {
     await expect(chip(page,5)).toHaveCount(1);
     await scan(page,'S18 subject');
     await shot(page,'f07-h1-subject');
-    expect((await context.cookies()).find(cookie => cookie.name === '__Host-razrednik-parent')).toMatchObject({
+    expect((await context.cookies()).find(cookie => cookie.name === '__Host-dnevnik3-parent')).toMatchObject({
       domain:new URL(parentOrigin).hostname,path:'/',secure:true,httpOnly:true,sameSite:'Strict',
     });
   });
@@ -308,7 +308,7 @@ test.describe('F07 parent reads',() => {
     await family(context,page);
     await page.getByRole('button',{ name:'Latinica' }).click();
     await expect(page.getByRole('heading',{ name:'Đorđe Džajić' })).toBeVisible();
-    await expect(page).toHaveTitle('Razrednik',{ timeout:3000 });
+    await expect(page).toHaveTitle('Dnevnik3',{ timeout:3000 });
   });
 
   test('F07-N1 wrong role: staff and anonymous requests get no parent data; planes stay apart',async ({ page,context,request,guard }) => {

@@ -19,7 +19,7 @@ test('F6 lesson input stays within the 4× CPU and slow 4G budgets', async ({ co
   });
   await page.getByRole('button',{ name:'Сачувај час',exact:true }).click();
   await expectOutbox(page,['pending']);
-  const ms = await page.evaluate(()=>performance.getEntriesByName('razrednik:lesson-local-save').at(-1)?.duration);
+  const ms = await page.evaluate(()=>performance.getEntriesByName('dnevnik3:lesson-local-save').at(-1)?.duration);
   expect(ms,'committed IndexedDB lesson save in milliseconds').toBeLessThan(300);
   await cdp.send('Network.emulateNetworkConditions',{
     offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1,

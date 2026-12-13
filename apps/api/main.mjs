@@ -68,12 +68,12 @@ app.get('/readyz', noInput, async () => {
   return { status:'ready',plane };
 });
 app.get('/metrics',noInput,async (_request,reply) => {
-  const values = ['# TYPE razrednik_http_responses_total counter'];
-  for (const [status,count] of counts) values.push(`razrednik_http_responses_total{plane="${plane}",status="${status}"} ${count}`);
+  const values = ['# TYPE dnevnik3_http_responses_total counter'];
+  for (const [status,count] of counts) values.push(`dnevnik3_http_responses_total{plane="${plane}",status="${status}"} ${count}`);
   if (plane==='staff') {
     const { rows } = await db.main.query('select * from app.dead_letter_counts()');
-    values.push('# TYPE razrednik_jobs_dead_letter_total counter');
-    for (const {task,total} of rows) values.push(`razrednik_jobs_dead_letter_total{task=${JSON.stringify(task)}} ${total}`);
+    values.push('# TYPE dnevnik3_jobs_dead_letter_total counter');
+    for (const {task,total} of rows) values.push(`dnevnik3_jobs_dead_letter_total{task=${JSON.stringify(task)}} ${total}`);
   }
   return reply.type('text/plain').send(values.join('\n')+'\n');
 });

@@ -1,4 +1,4 @@
-// QA database helper. It is piped on stdin into a razrednik-app container
+// QA database helper. It is piped on stdin into a dnevnik3-app container
 // (`node --input-type=module - <base64url JSON>`), the same way tests/fixture.mjs
 // reaches the demo database: as the local demo administrator, synthetic data only.
 import pg from './apps/api/node_modules/pg/lib/index.js';

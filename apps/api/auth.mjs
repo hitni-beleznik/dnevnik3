@@ -65,12 +65,14 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       [user,invite ? hash(invite) : null])).rows[0].name : null;
     const options = mode === 'registration'
       ? await generateRegistrationOptions({
-          rpID, rpName: 'Разредник', userName: display, userDisplayName: display,
+          rpID, rpName: 'Дневник3', userName: display, userDisplayName: display,
           userID: new TextEncoder().encode(user), attestationType: 'none',
-          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+          authenticatorSelection: { residentKey: 'required', userVerification: 'required',
+            ...(shared ? { authenticatorAttachment:'cross-platform' } : {}) },
           supportedAlgorithmIDs: [-7, -257],
         })
       : await generateAuthenticationOptions({ rpID, userVerification: 'required' });
+    if (shared && mode === 'registration') options.hints = ['hybrid','security-key'];
     const attempt = randomUUID();
     await redis.set('challenge:' + attempt, JSON.stringify({
       plane, mode, user, shared, challenge: options.challenge,
@@ -154,6 +156,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
           [user,input.device,keyBytes,input.label,session,hash(secret),plane,expiresAt,hash(request.ip)]);
       }
       await client.query('select app.begin_credential_request($1,$2,$3)', [session,secret,plane]);
+      if (record.shared) await client.query('update sessions set shared=true where id=$1',[session]);
       if (registration) {
         const credential = registration.registrationInfo.credential;
         await client.query('insert into webauthn_credentials(user_id,credential_id,public_key,sign_count) values($1,$2,$3,$4)',

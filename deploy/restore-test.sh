@@ -6,7 +6,7 @@ backup=${1:-}
 source_id=$(docker compose ps -q pg-primary)
 source_volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/backups"}}{{.Name}}{{end}}{{end}}' "$source_id")
 image=$(docker inspect -f '{{.Image}}' "$source_id")
-scratch="razrednik-restore-$(date +%s)-$$"
+scratch="dnevnik3-restore-$(date +%s)-$$"
 trap 'docker rm -fv "$scratch" >/dev/null 2>&1 || true; docker volume rm "$scratch" >/dev/null 2>&1 || true' EXIT
 docker volume create "$scratch" >/dev/null
 docker run --rm --network none --mount "source=$source_volume,target=/backups,readonly" \

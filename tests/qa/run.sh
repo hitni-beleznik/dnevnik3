@@ -15,8 +15,8 @@ export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export PARENT_ORIGIN="http://parent.localhost:$WEB_PORT"
 export DEMO_TEST_PUSH=1
 export MAILPIT_PORT="${QA_MAILPIT_PORT:-43190}"
-export COMPOSE_PROJECT_NAME="${QA_PROJECT_NAME:-razrednik-qa}"
-export RAZREDNIK_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" RAZREDNIK_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
+export COMPOSE_PROJECT_NAME="${QA_PROJECT_NAME:-dnevnik3-qa}"
+export DNEVNIK3_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" DNEVNIK3_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
 export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${QA_COMPOSE_EXTRA:+:$QA_COMPOSE_EXTRA}"
 export QA_OUTPUT="${QA_OUTPUT:-test-results/qa}"
 mkdir -p "$QA_OUTPUT"
@@ -61,7 +61,7 @@ docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
 docker run --rm --init --network host --ipc host \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-  -e RAZREDNIK_APP_IMAGE -e RAZREDNIK_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
+  -e DNEVNIK3_APP_IMAGE -e DNEVNIK3_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
   -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \

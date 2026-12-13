@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 78" role="img">
-  <title>Разредник</title>
+  <title>Дневник3</title>
   <g transform="translate(7 7)">
   <rect width="64" height="64" rx="14" fill="#5b2a86"/>
   <path d="M53 37V19c-10-2-16 0-21 5-5-5-11-7-21-5v21c9-1 15 1 21 6 6-5 12-7 21-6"
@@ -7,5 +7,5 @@
   <path d="m23 32 9 10 14-17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <text x="84" y="54" text-anchor="start" font-family="Noto Sans, sans-serif"
-        font-weight="700" font-size="40" fill="#5b2a86">Разредник</text>
+        font-weight="700" font-size="40" fill="#5b2a86">Дневник3</text>
 </svg>

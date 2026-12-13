@@ -13,6 +13,7 @@ const assignmentsSql = `
     c.label,a.subject_id,s.name as subject,sch.name as school_name,sch.level as school_level,c.shift,c.grade_level,cg.name as group_name,
     (c.grade_level<>1 or sch.level<>'primary') and s.graded_numerically as numeric_grades,
     y.starts_on,y.term2_starts_on,y.ends_on,
+    coalesce((app.assessment_rules()->>'count_short_checks')::boolean,true) as count_short_checks,
     coalesce(case when sch.level<>'primary' and minimum.value ~ '^[1-9][0-9]?$' then minimum.value::int end,
       case when i.weekly_hours=1 then 2 else 4 end) as grade_minimum,
     sch.level<>'primary' and coalesce(minimum.value !~ '^[1-9][0-9]?$',true) as verify_minimum,
@@ -70,7 +71,9 @@ export function staffRoutes(app, prefix, { security }) {
     for (const assignment of assignments) {
       rosters.push({ assignment: assignment.id, pupils: await roster(client,assignment.class_id,assignment.id) });
     }
-    const { rows: [identity] } = await client.query('select app.current_user() as user');
+    const { rows: [identity] } = await client.query(`
+      select app.current_user() as user,
+        exists(select from app.my_school_ids(array['director','coordinator']::member_role[])) as admin`);
     const data = { assignments,rosters,...identity };
     const cursor = createHash('sha256').update(JSON.stringify(data)).digest('base64url');
     if (since === cursor) return { unchanged:true,cursor,user:identity.user };

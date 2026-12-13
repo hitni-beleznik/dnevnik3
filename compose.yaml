@@ -1,7 +1,7 @@
-name: razrednik
+name: dnevnik3
 
 x-postgres: &postgres
-  image: ${RAZREDNIK_DB_IMAGE:-razrednik-db}
+  image: ${DNEVNIK3_DB_IMAGE:-dnevnik3-db}
   pull_policy: never
   command:
     - postgres
@@ -41,7 +41,7 @@ x-postgres: &postgres
 
 x-app: &app
   read_only: true
-  image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
+  image: ${DNEVNIK3_APP_IMAGE:-dnevnik3-app}
   pull_policy: never
   environment: &base
     PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
@@ -127,7 +127,7 @@ services:
       STANDBY_DB: postgres://api_parent:demo-parent@pgbouncer:6432/standby
   web:
     read_only: true
-    image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
+    image: ${DNEVNIK3_APP_IMAGE:-dnevnik3-app}
     pull_policy: never
     command: ["node", "deploy/web.mjs"]
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
@@ -145,7 +145,7 @@ services:
       JOBS_DB: postgres://svc_jobs:demo-jobs@pgbouncer:6432/primary
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
-      SMTP_FROM: ${SMTP_FROM:-razrednik@example.invalid}
+      SMTP_FROM: ${SMTP_FROM:-dnevnik3@example.invalid}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_SECURE: ${SMTP_SECURE:-0}

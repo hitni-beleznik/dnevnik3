@@ -15,7 +15,7 @@ for (let i=0;i<N;i++) {
     insert into devices(id,user_id,public_key,label) values('${device}','${user}',decode('${key}','hex'),'QA');
     insert into sessions(id,user_id,device_id,plane,token_hash,expires_at) values('${session}','${user}','${device}','parent',sha256(convert_to('${secret}','UTF8')),now()+interval '1 hour');
     commit;`);
-  sessions.push('__Host-razrednik-parent='+session+'.'+secret);
+  sessions.push('__Host-dnevnik3-parent='+session+'.'+secret);
 }
 const get = (path,cookie) => new Promise(resolve => {
   const req = http.request({ host:'127.0.0.1',port:3000,path,headers:{ host:'parent.localhost:3000',cookie } },res => { res.resume(); resolve(res.statusCode); });

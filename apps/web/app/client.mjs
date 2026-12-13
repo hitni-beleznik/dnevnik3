@@ -11,7 +11,7 @@ export function bindStaffSession(session) { staffSession = session; }
 export async function api(plane,path,{ method='GET',body,session=staffSession }={}) {
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (plane === 'staff' && session) headers['x-razrednik-session'] = session;
+  if (plane === 'staff' && session) headers['x-dnevnik3-session'] = session;
   const response = await fetch((plane === 'staff' ? '/api/v1' : '/papi/v1') + path,{
     method,credentials:'same-origin',cache:'no-store',headers,
     ...(body === undefined ? {} : { body:JSON.stringify(body) }),

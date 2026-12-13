@@ -8,6 +8,8 @@ insert into regions(id,name) values (app.demo_id(1),'Демо школска у�
 insert into schools(id,region_id,name,city) values (app.demo_id(2),app.demo_id(1),'ОШ „Звездани луг”','Демо насеље');
 insert into school_years(id,label,starts_on,term2_starts_on,ends_on,is_current)
 values (app.demo_id(3), 'ДЕМО',current_date-180,current_date+30,current_date+180,true);
+insert into calendar_days(school_year_id,day,kind) values
+  (app.demo_id(3),current_date+10,'school'),(app.demo_id(3),current_date+175,'school');
 select app.create_year_partitions(app.demo_id(3));
 insert into users(id,first_name,last_name) values
   (app.demo_id(4),'Јована','Звездарић'),(app.demo_id(5),'Тања','Искрић'),

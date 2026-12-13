@@ -370,7 +370,7 @@ test.describe('S08 activities',() => {
     expect((await push(http,apiSession(other.teacher),scopeOf(data),{ type:'activity',assignment:other.assignment,student:pupil,date:today(),kind:'note',note:'Туђа белешка.' })).status).toBe('rejected');
   });
 
-  test.fail('S08-E12 an activity cannot be dated in the future [BUG-036]',async ({ request:http }) => {
+  test('S08-E12 an activity cannot be dated in the future [BUG-036]',async ({ request:http }) => {
     const data = seedTeacher({ pupils:TWO });
     const result = await push(http,apiSession(data.teacher),scopeOf(data),{ type:'activity',assignment:data.assignment,student:data.students[0].id,
       date:shiftDate(today(),30),kind:'remark',note:'Запажање са датумом у будућности.' });
@@ -461,7 +461,7 @@ test.describe('S40 homework',() => {
     expect(await notes(joined)).toEqual(['Нови домаћи.']);
   });
 
-  test.fail('S40-N4 a homework with a mistake can be corrected or withdrawn by its teacher [BUG-028]',async ({ page,context }) => {
+  test('S40-N4 a homework with a mistake can be corrected or withdrawn by its teacher [BUG-028]',async ({ page,context }) => {
     await teacherSession(context,page,{ pupils:TWO });
     await classScreen(page,'Домаћи задаци');
     await page.getByLabel('Задатак',{ exact:true }).fill('Збирка, страна 24 (погрешна страна).');
@@ -470,7 +470,18 @@ test.describe('S40 homework',() => {
     const row = page.getByRole('listitem').filter({ hasText:'погрешна страна' });
     await expect(row).toBeVisible();
     // Every family already sees it. The teacher needs a way to fix or remove it.
-    await expect(row.getByRole('button',{ name:/Измени|Исправи|Избриши|Повуци/ })).toBeVisible({ timeout:3000 });
+    await row.getByRole('button',{ name:'Измени домаћи' }).click();
+    const note = page.getByRole('textbox',{ name:/^Задатак/ });
+    await expect(note).toHaveValue('Збирка, страна 24 (погрешна страна).');
+    await note.fill('Збирка, страна 42.');
+    await button(page,'Сачувај измене').click();
+    await expectOutbox(page,['applied','applied']);
+    const corrected = page.getByRole('listitem').filter({ hasText:'Збирка, страна 42.' });
+    await expect(corrected).toBeVisible();
+    page.once('dialog',dialog=>dialog.accept());
+    await corrected.getByRole('button',{ name:'Избриши домаћи' }).click();
+    await expectOutbox(page,['applied','applied','applied']);
+    await expect(corrected).toHaveCount(0);
   });
 
   test('S40-E9 E6 E7 E13 E14 E15 homework is given offline at 320 px by keyboard, survives a refresh and is sent once',async ({ page,context,guard,mobile }) => {

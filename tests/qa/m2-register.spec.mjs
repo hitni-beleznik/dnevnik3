@@ -162,7 +162,7 @@ test('S07 correction chain permits re-correction after a wrong correction was de
   await button(page,'Пошаљи захтев').click();
   await expectOutbox(page,Array(5).fill('applied'));
   expect(one('select status from change_requests where grade_id=$1',[mark]).status).toBe('pending');
-  await button(page,'Разредник').click();
+  await button(page,'Дневник3').click();
   await button(page,'Захтеви за измену').click();
   await expect(page.getByText('Потребна накнадна исправка',{ exact:true })).toBeVisible();
   await m2Screenshot(page,info,'s31-change-request');
@@ -213,7 +213,7 @@ test('S08 activity notes sync exactly once and the report counts block periods',
     .toEqual([{ kind:'praise',note:'Помогао је групи да провери решење.' }]);
   await scan(page,'S08 activities');
   await m2Screenshot(page,info,'s08-activities');
-  await button(page,'Разредник').click();
+  await button(page,'Дневник3').click();
   await button(page,'Упиши час').click();
   await page.getByLabel('Блок час').check();
   await page.getByLabel('Наставна јединица *').fill('Блок час математике');

@@ -86,7 +86,7 @@ test.describe('F03 teacher schedules a written test',() => {
     expect(tests(data.classId)).toHaveLength(4);
   });
 
-  test.fail('F03-E12b a test cannot be scheduled outside the school year [BUG-036]',async ({ request:http }) => {
+  test('F03-E12b a test cannot be scheduled outside the school year [BUG-036]',async ({ request:http }) => {
     const data = seedTeacher();
     const year = termOf();
     const result = await push(http,apiSession(data.teacher),scopeOf(data),create(data,{ date:shiftDate(year.ends_on,30),note:'После краја школске године' }));
@@ -296,7 +296,7 @@ test.describe('BLK bulk grades after a test',() => {
     expect(stored(exam)).toBe(3);
   });
 
-  test.fail('BLK-E16b after a partial save the screen still offers the pupils without a grade [BUG-025]',async ({ page,context }) => {
+  test('BLK-E16b after a partial save the screen still offers the pupils without a grade [BUG-025]',async ({ page,context }) => {
     const data = await teacherSession(context,page);
     const date = shiftDate(today(),-1);
     seedTest(data,{ date });
@@ -308,10 +308,15 @@ test.describe('BLK bulk grades after a test',() => {
     await expectOutbox(page,['applied']);
     await expect(page.getByText('Оцене су унете')).toBeVisible();
     // Seven pupils have no grade for this test (they were absent). The teacher needs a way back into the grid.
-    await expect(page.getByRole('button',{ name:/Унеси оцене|Допуни оцене|Настави унос/ })).toBeVisible({ timeout:3000 });
+    await button(page,'Допуни оцене').click();
+    await expect(page.getByLabel('Оцена · ' + CHILD,{ exact:true })).toHaveCount(0);
+    await expect(page.getByRole('row').filter({ hasText:CHILD }).getByRole('cell',{ name:'4',exact:true })).toBeVisible();
+    await page.getByLabel('Оцена · Љиљана Њежић',{ exact:true }).fill('5');
+    await button(page,'Сачувај оцене').click();
+    await expectOutbox(page,['applied','applied']);
   });
 
-  test.fail('BLK-E17 a wrong grade from the batch can be deleted and entered again for that test [BUG-026]',async ({ request:http }) => {
+  test('BLK-E17 a wrong grade from the batch can be deleted and entered again for that test [BUG-026]',async ({ request:http }) => {
     const data = seedTeacher();
     const teacher = apiSession(data.teacher);
     const exam = seedTest(data,{ date:shiftDate(today(),-1) });
@@ -322,7 +327,7 @@ test.describe('BLK bulk grades after a test',() => {
     expect(again.status,'the deleted grade no longer occupies the pupil’s place in the test').toBe('applied');
   });
 
-  test.fail('BLK-E20 a graded test keeps its date [BUG-033]',async ({ request:http }) => {
+  test('BLK-E20 a graded test keeps its date [BUG-033]',async ({ request:http }) => {
     const data = seedTeacher();
     const teacher = apiSession(data.teacher);
     const date = shiftDate(today(),-1);

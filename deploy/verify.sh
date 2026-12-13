@@ -6,8 +6,8 @@ export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export DEMO_TEST_PUSH=1
 export MAILPIT_PORT="${VERIFY_MAILPIT_PORT:-43180}"
 export MAIL_LINK_KEY=$(openssl rand -hex 32)
-export COMPOSE_PROJECT_NAME=razrednik-verify
-export RAZREDNIK_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" RAZREDNIK_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
+export COMPOSE_PROJECT_NAME=dnevnik3-verify
+export DNEVNIK3_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" DNEVNIK3_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
 export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${VERIFY_COMPOSE_EXTRA:+:$VERIFY_COMPOSE_EXTRA}"
 mkdir -p test-results
 export VERIFY_REDACTION_FILE="$PWD/test-results/.redaction-patterns"
@@ -36,6 +36,7 @@ export PARENT_ORIGIN="$PUBLIC_ORIGIN"
 docker compose up -d --build
 wait_for_api
 bash deploy/verify-security.sh bundle
+docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f - <tests/schema/m2-council.sql 2>&1 | tee test-results/schema-m2.log
 node --test tests/integration.test.mjs | tee test-results/integration.log
 docker compose logs --no-color >test-results/compose-integration.log
 bash deploy/verify-security.sh logs test-results/compose-integration.log
@@ -49,7 +50,7 @@ for project in mobile desktop; do
   wait_for_api
   docker run --rm --init --network host --ipc host \
     --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-    -e RAZREDNIK_APP_IMAGE -e RAZREDNIK_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
+    -e DNEVNIK3_APP_IMAGE -e DNEVNIK3_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
     -e MAILPIT_PORT -e MAIL_LINK_KEY -e VERIFY_REDACTION_FILE -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
     -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
     -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \

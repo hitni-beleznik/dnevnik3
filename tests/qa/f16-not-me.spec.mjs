@@ -50,7 +50,7 @@ test.describe('F16 „Нисам ја”',() => {
         where i.user_id=$1 and n.kind='security_incident' and n.user_id=any($2::uuid[])`,[data.teacher,[data.coordinator,data.director]]);
       expect(notified.total).toBe(2);
       await expect.poll(async () => (await mailFor(request,data.email)).map(mail => mail.subject),{ timeout:30000 })
-        .toEqual(expect.arrayContaining(['Разредник · Пријава је пријављена као сумњива','Разредник · Нова пријава на ваш налог']));
+        .toEqual(expect.arrayContaining(['Дневник3 · Пријава је пријављена као сумњива','Дневник3 · Нова пријава на ваш налог']));
       await page.getByRole('button',{ name:'Пријави ме' }).click();
       await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     } finally { await intruder.other.close(); }

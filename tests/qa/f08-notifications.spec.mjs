@@ -51,7 +51,7 @@ test.describe('F08 notifications',() => {
       event.waitUntil = promise => { Promise.resolve(promise).catch(reject); };
       self.dispatchEvent(event);
     }),received.find(message => message.type === 'grade'));
-    expect(shown).toEqual({ title:'Нова оцена',body:'Отворите Разредник да бисте видели промене.',
+    expect(shown).toEqual({ title:'Нова оцена',body:'Отворите Дневник3 да бисте видели промене.',
       tag:received.find(message => message.type === 'grade').id,path:'/?plane=parent' });
     expect(shown.title + shown.body).not.toMatch(/Џајић|Ђорђе|Математика|5/);
   });
@@ -69,7 +69,7 @@ test.describe('F08 notifications',() => {
       values($1,$2::uuid,$3,'grade','qa-digest-'||$2::text,now()-interval '1 day')`,[data.school,data.guardian.parent,data.child]);
     let mail;
     await expect.poll(async () => {
-      mail = (await mailFor(request,data.guardian.email)).find(message => message.subject === 'Разредник · Дневни преглед');
+      mail = (await mailFor(request,data.guardian.email)).find(message => message.subject === 'Дневник3 · Дневни преглед');
       return Boolean(mail);
     },{ timeout:30000 }).toBe(true);
     expect(mail.text).toContain(parentOrigin + '/?plane=parent');
@@ -213,7 +213,7 @@ test.describe('F08 notifications',() => {
           (date_trunc('day',now() at time zone 'Europe/Belgrade') ${offset}) at time zone 'Europe/Belgrade')`,[data.school,guardian.parent,student]);
     }
     await expect.poll(async () => (await mailFor(request,late.email)).map(mail => mail.subject),{ timeout:30000 })
-      .toEqual(['Разредник · Дневни преглед']);
+      .toEqual(['Дневник3 · Дневни преглед']);
     expect(await mailFor(request,early.email),'a notification from today waits for tomorrow\'s digest').toEqual([]);
   });
 
@@ -302,7 +302,7 @@ test.describe('F08 notifications',() => {
     await expect.poll(async () => (await sink.messages()).filter(message => message.type === 'login_alert').length,{ timeout:30000 }).toBeGreaterThanOrEqual(1);
     for (const message of await sink.messages()) expect(Object.keys(message).sort()).toEqual(['id','type']);
     await expect.poll(async () => (await mailFor(request,data.email)).map(mail => mail.subject),{ timeout:30000 })
-      .toContain('Разредник · Нова пријава на ваш налог');
+      .toContain('Дневник3 · Нова пријава на ваш налог');
     const mail = (await mailFor(request,data.email)).find(message => message.subject.includes('Нова пријава'));
     expect(mail.text).toContain('Нисам ја');
     expect(mail.text).toContain(origin + '/#security');

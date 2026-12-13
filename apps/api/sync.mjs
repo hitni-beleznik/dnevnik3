@@ -12,17 +12,8 @@ const domainErrors = new Set(['23503','23505','23514','23P01','42501','22023','P
 
 async function apply(client, op, operation) {
   if (operation.type === 'council_close') {
-    const { rowCount } = await client.query(`
-      select r.id from class_council_sessions r join classes c on c.id=r.class_id
-      where r.id=$1 and r.school_id=$2 and c.school_year_id=$3`,[operation.council,op.school,op.year]);
-    if (!rowCount) throw new Failure(403,'council_denied');
-    if (operation.minutes !== undefined) {
-      const updated = await client.query('update class_council_sessions set minutes=$2 where id=$1',
-        [operation.council,operation.minutes]);
-      if (!updated.rowCount) throw new Failure(403,'council_denied');
-    }
-    await client.query('select app.close_council($1,$2,$3)',
-      [operation.council,JSON.stringify(operation.finals),JSON.stringify(operation.behaviour)]);
+    await client.query('select app.submit_council_close($1,$2,$3,$4,$5,$6)',
+      [op.school,op.year,operation.council,operation.minutes,JSON.stringify(operation.finals),JSON.stringify(operation.behaviour)]);
     return;
   }
   if (operation.type === 'change_request') {
@@ -49,10 +40,12 @@ async function apply(client, op, operation) {
     [operation.assignment,op.school,op.year]);
   if (!assignment) throw new Failure(403,'assignment_denied');
 
+  if (['lesson','grade','activity'].includes(operation.type)) {
+    const { rows:[{ future }] } = await client.query(
+      "select $1::date > (statement_timestamp() at time zone 'Europe/Belgrade')::date as future", [operation.date]);
+    if (future) throw new Failure(422,'future_date');
+  }
   if (await assignmentEntry(client,op,operation,assignment)) return;
-  const { rows:[{ future }] } = await client.query(
-    "select $1::date > (statement_timestamp() at time zone 'Europe/Belgrade')::date as future", [operation.date]);
-  if (future) throw new Failure(422,'future_date');
 
   if (operation.type === 'lesson') {
     if (assignment.shift && operation.shift && assignment.shift !== operation.shift) throw new Failure(422,'shift_unavailable');
@@ -174,7 +167,7 @@ async function ingest(client, op, keys) {
     if (!(error instanceof Failure) && !domainErrors.has(error.code)) throw error;
     skippedAbsences = null;
     status = error.code === '23P01' ? 'conflict' : 'rejected';
-    reason = error.publicCode || (status === 'conflict' ? 'slot_taken' : 'register_rule');
+    reason = error.publicCode || (/^council_(window:\d{4}-\d{2}-\d{2}:\d{4}-\d{2}-\d{2}|calendar_missing|reopen_until:\d{4}-\d{2}-\d{2})$/.test(error.message) ? error.message : null) || (status === 'conflict' ? 'slot_taken' : 'register_rule');
   }
   await client.query('RELEASE SAVEPOINT apply_operation');
   await client.query('select app.finish_sync_operation($1,$2,$3,$4,$5)', [op.year,op.id,status,reason,skippedAbsences]);

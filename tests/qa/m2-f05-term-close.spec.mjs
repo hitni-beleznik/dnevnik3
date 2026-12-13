@@ -107,7 +107,7 @@ test.describe('F05 class teacher closes the term',() => {
     }
     const view = await call(http,colleague,'GET','/classes/' + data.classId + '/term?term=1');
     expect(view.status).toBe(200);
-    expect(Object.keys(view.body).sort(),'a subject teacher gets the council and own proposals, not behaviour or measures').toEqual(['council','entries']);
+    expect(Object.keys(view.body).sort(),'a subject teacher gets the council and own proposals, not behaviour or measures').toEqual(['council','entries','window']);
     expect(view.body.entries,'Математика proposals are not the colleague’s').toEqual([]);
     expect((await call(http,stranger,'GET','/classes/' + data.classId + '/term?term=1')).status).toBe(404);
     const parent = guardianSession(data.students[0].id);
@@ -134,23 +134,39 @@ test.describe('F05 class teacher closes the term',() => {
     expect(councils(data.classId)).toEqual([]);
   });
 
-  test.fail('F05-E12b the second term cannot be closed before it has started [BUG-020]',async ({ request:http }) => {
+  test('F05-E12b term 2 cannot close in December [BUG-020]',async ({ request:http }) => {
     const data = seedTeacher({ pupils:TWO });
     const teacher = apiSession(data.teacher);
-    expect(termOf().term,'the demo year is in its first term').toBe(1);
     const proposals = await proposeAll(http,teacher,data,{ term:2 });
     const open = await push(http,teacher,scopeOf(data),{ type:'council_open',classId:data.classId,term:2,date:today() });
-    const close = open.status === 'applied' ? await push(http,teacher,scopeOf(data),closing(open.id,proposals,data)) : { status:'not sent' };
-    expect({ open:open.status,close:close.status },'a council for a term that has not begun').not.toEqual({ open:'applied',close:'applied' });
+    expect(open.reason).toMatch(/^council_window:/);
+    // A legacy open sitting can predate the window, but the close still has to fail.
+    sql(`insert into class_council_sessions(id,school_id,class_id,term,held_on) values($1,$2,$3,'2',$4)`,
+      [open.id,data.school,data.classId,today()]);
+    expect((await push(http,teacher,scopeOf(data),closing(open.id,proposals,data))).reason).toMatch(/^council_window:/);
+    expect(councils(data.classId)).toEqual([{ term:'2',status:'open' }]);
   });
 
-  test.fail('F05-E12c the first term cannot be closed on the second day of school [BUG-020]',async ({ request:http }) => {
+  test('F05-E12c the first term cannot close on the second day of school [BUG-020]',async ({ request:http }) => {
     const data = seedTeacher({ pupils:TWO });
     const teacher = apiSession(data.teacher);
     const proposals = await proposeAll(http,teacher,data);
-    const open = await push(http,teacher,scopeOf(data),{ type:'council_open',classId:data.classId,term:1,date:shiftDate(termOf().starts_on,1) });
-    const close = await push(http,teacher,scopeOf(data),closing(open.id,proposals,data));
-    expect({ open:open.status,close:close.status },'a term closed months before its end, with no way back').not.toEqual({ open:'applied',close:'applied' });
+    const year = termOf();
+    try {
+      sqlMany([
+        ['update school_years set starts_on=$2 where id=$1',[YEAR,shiftDate(today(),-1)]],
+        ["insert into calendar_days(school_id,school_year_id,day,kind) values($1,$2,$3,'school')",
+          [data.school,YEAR,shiftDate(today(),20)]],
+      ]);
+      const open = await push(http,teacher,scopeOf(data),{ type:'council_open',classId:data.classId,term:1,date:today() });
+      expect(open.reason).toMatch(/^council_window:/);
+      sql(`insert into class_council_sessions(id,school_id,class_id,term,held_on) values($1,$2,$3,'1',$4)`,
+        [open.id,data.school,data.classId,today()]);
+      expect((await push(http,teacher,scopeOf(data),closing(open.id,proposals,data))).reason).toMatch(/^council_window:/);
+      expect(councils(data.classId)).toEqual([{ term:'1',status:'open' }]);
+    } finally {
+      sql('update school_years set starts_on=$2 where id=$1',[YEAR,year.starts_on]);
+    }
   });
 
   test('F05-N5 after the close every register entry for that term is refused, from every teacher',async ({ request:http }) => {
@@ -260,7 +276,7 @@ test.describe('F05 class teacher closes the term',() => {
       finals:[{ proposal_id:kept,value:4 },{ proposal_id:late,value:3 }],behaviour });
   });
 
-  test.fail('F05-E18b a pupil who left the class and came back does not block the close [BUG-022]',async ({ request:http }) => {
+  test('F05-E18b a pupil who left the class and came back does not block the close [BUG-022]',async ({ request:http }) => {
     const data = seedTeacher({ pupils:TWO });
     const teacher = apiSession(data.teacher);
     // The pupil was signed out for ten days and then returned to the same class: two enrolment rows.
@@ -273,20 +289,24 @@ test.describe('F05 class teacher closes the term',() => {
     expect((await push(http,teacher,scopeOf(data),closing(council,proposals,data))).status).toBe('applied');
   });
 
-  test.fail('F05-N7 a frozen entry cannot leave the closed term by a change of date [BUG-023]',async ({ request:http }) => {
+  test('F05-N7 a frozen entry cannot leave the closed term by a change of date [BUG-023]',async ({ request:http }) => {
     const { data,teacher,proposals,council } = await ready(http);
     const homework = await applied(http,teacher,scopeOf(data),{ type:'homework',assignment:data.assignment,date:today(),note:'Домаћи у првом полугодишту.' });
     const lesson = seedLesson({ assignment:data.assignment,classId:data.classId,teacher:data.teacher });
+    const into = await applied(http,teacher,scopeOf(data),{
+      type:'homework',assignment:data.assignment,date:termOf().term2,note:'Домаћи за друго полугодиште.',
+    });
     await applied(http,teacher,scopeOf(data),closing(council,proposals,data));
     // Database rule, checked the way the schema tests do: the freeze trigger fires for every role.
     const attempt = (text,values) => { try { sql(text,values); return 'changed'; } catch (error) { return /Council already closed this term/.test(error.message) ? 'frozen' : 'error: ' + error.message.slice(0,120); } };
     const next = termOf().term2;
     expect(attempt('update homework set body=$2 where id=$1',[homework,'Измена текста'])).toBe('frozen');
+    expect(attempt('update homework set given_on=$2 where id=$1',[into,today()])).toBe('frozen');
     expect({ homework:attempt('update homework set given_on=$2 where id=$1',[homework,next]),
       lesson:attempt('update lessons set lesson_date=$2 where id=$1',[lesson,next]) }).toEqual({ homework:'frozen',lesson:'frozen' });
   });
 
-  test.fail('F05-E19 a teacher can correct a mistaken proposal before the council meets [BUG-027]',async ({ page,context }) => {
+  test('F05-E19 a teacher can correct a mistaken proposal before the council meets [BUG-027]',async ({ page,context }) => {
     await teacherSession(context,page,{ pupils:[TWO[0]] });
     await classScreen(page,'Предлози закључних оцена');
     await page.getByRole('combobox',{ name:'Предложена оцена · ' + CHILD,exact:true }).selectOption('2');
@@ -294,7 +314,11 @@ test.describe('F05 class teacher closes the term',() => {
     await expectOutbox(page,['applied']);
     await expect(page.getByText('Предлог · 2')).toBeVisible();
     // The proposal was a slip (2 instead of 5). There must be some way to change it while the council is still open.
-    await expect(page.getByRole('button',{ name:/Измени|Исправи|Промени/ })).toBeVisible({ timeout:3000 });
+    await button(page,'Измени предлог').click();
+    await page.getByRole('combobox',{ name:'Предложена оцена · ' + CHILD,exact:true }).selectOption('5');
+    await button(page,'Сачувај предлог').click();
+    await expectOutbox(page,['applied','applied']);
+    await expect(page.getByText('Предлог · 5')).toBeVisible();
   });
 
   test('F05-E6 E7 Back and refresh on the council screen close nothing',async ({ page,context,request:http }) => {
@@ -324,7 +348,7 @@ test.describe('F05 class teacher closes the term',() => {
     let asked = '';
     page.once('dialog',dialog => { asked = dialog.message(); dialog.dismiss(); });
     await button(page,'Закључи полугодиште').click();
-    expect(asked).toContain('Закључити полугодиште?');
+    expect(asked).toContain('Закључити прво полугодиште за '+data.label+'?');
     await expect(button(page,'Закључи полугодиште')).toBeEnabled();
     expect(councils(data.classId)).toEqual([{ term:'1',status:'open' }]);
   });
@@ -342,7 +366,7 @@ test.describe('F05 class teacher closes the term',() => {
     page.once('dialog',dialog => dialog.accept());
     await button(page,'Закључи полугодиште').click();
     await expectOutbox(page,['pending']);
-    await expect(page.getByText('Закључење чека синхронизацију.')).toBeVisible();
+    await expect(page.getByText('Закључење чека слање.')).toBeVisible();
     expect(councils(data.classId)).toEqual([{ term:'1',status:'open' }]);
     await context.setOffline(false);
     await expectOutbox(page,['applied']);
@@ -373,7 +397,7 @@ test.describe('F05 class teacher closes the term',() => {
     await expectNoSideScroll(page);
   });
 
-  test.fail('F05-E13b with twelve subjects the class teacher still sees whose behaviour grade is being chosen [BUG-039]',async ({ page,context,request:http }) => {
+  test('F05-E13b with twelve subjects the class teacher still sees whose behaviour grade is being chosen [BUG-039]',async ({ page,context,request:http }) => {
     const data = await teacherSession(context,page,{ pupils:TWO });
     const names = ['Енглески језик','Историја','Географија','Биологија','Физичко и здравствено васпитање','Музичка култура','Ликовна култура',
       'Техника и технологија','Информатика и рачунарство','Грађанско васпитање'];
@@ -390,13 +414,13 @@ test.describe('F05 class teacher closes the term',() => {
     const field = page.getByLabel('Владање · ' + CHILD,{ exact:true });
     await field.focus();
     await field.scrollIntoViewIfNeeded();
-    const name = page.getByRole('rowheader',{ name:CHILD });
+    const name = page.getByRole('heading',{ name:CHILD,exact:true });
     const seen = await name.evaluate(element => { const box = element.getBoundingClientRect(); const frame = element.closest('.table-scroll')?.getBoundingClientRect() ?? { left:0,right:innerWidth };
       return box.right > frame.left + 8 && box.left < frame.right; });
     expect(seen,'the pupil’s name is on screen next to the behaviour field').toBe(true);
   });
 
-  test.fail('F05-E13 on a phone every behaviour choice is readable in full [BUG-031]',async ({ page,context,mobile,request:http }) => {
+  test('F05-E13 on a phone every behaviour choice is readable in full [BUG-031]',async ({ page,context,mobile,request:http }) => {
     test.skip(!mobile,'phone widths only');
     const data = await teacherSession(context,page,{ pupils:TWO });
     const teacher = apiSession(data.teacher);

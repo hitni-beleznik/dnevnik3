@@ -11,6 +11,9 @@ export function FamilyRecords({ t,student,onBack }) {
   return <Screen t={t} title="Школске обавезе и закључне оцене" onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
     {data && <>
+      {data.revising?.map(term=><p className="notice" role="status" key={term}>
+        {t(termLabel(term))} · {t('Закључне оцене се преиспитују.')}
+      </p>)}
       <div className="parent-grid">
         <section className="panel stack">
           <h2>{t('Закључне оцене')}</h2>

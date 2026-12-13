@@ -1,7 +1,7 @@
 import './styles.css';
 
 export const metadata = {
-  title:'Разредник',
+  title:'Дневник3',
   description:'школски дневник отвореног кода',
   manifest:'/manifest.webmanifest',
   icons:{ icon:[{url:'/favicon.ico'},{url:'/mark.svg',type:'image/svg+xml'}],apple:'/icon-192.png' },

@@ -61,12 +61,12 @@ test.describe('F04 parent justifies an absence',() => {
     expect(requests(data.absence)).toEqual([{ status:'pending',reason:'medical',sealed:true }]);
   });
 
-  test.fail('F04-E2b the API accepts every health reason its own schema allows (8192 characters) [BUG-035]',async ({ request:http }) => {
+  test('F04-E2b the API accepts every health reason its own schema allows (8192 UTF-8 bytes) [BUG-035]',async ({ request:http }) => {
     const data = absentToday();
     healthKey(data);
     const parent = guardianSession(data.child);
-    // The schema says 8192 characters; Cyrillic text of that length is 16 KiB before encryption and the cipher limit refuses it.
-    expect((await call(http,parent,'POST','/justifications',request(data,{ reason:'medical',healthDetail:'ж'.repeat(8192) }))).status).toBe(200);
+    expect((await call(http,parent,'POST','/justifications',request(data,{ reason:'medical',healthDetail:'ж'.repeat(4097) }))).status).toBe(400);
+    expect((await call(http,parent,'POST','/justifications',request(data,{ reason:'medical',healthDetail:'ж'.repeat(4096) }))).status).toBe(200);
   });
 
   test('F04-E3 Cyrillic, Latin diacritics and emoji survive encryption; only ciphertext is stored and nothing reaches the logs',async ({ request:http }) => {
@@ -194,7 +194,7 @@ test.describe('F04 parent justifies an absence',() => {
     expect(absenceStatus(data.absence)).toBe('unjustified');
   });
 
-  test.fail('F04-E16 a direct decision also closes the parent’s pending request [BUG-034]',async ({ request:http }) => {
+  test('F04-E16 a direct decision also closes the parent’s pending request [BUG-034]',async ({ request:http }) => {
     const data = absentToday();
     const parent = guardianSession(data.child);
     expect((await call(http,parent,'POST','/justifications',request(data,{ reason:'family' }))).status).toBe(200);

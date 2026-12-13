@@ -1,7 +1,7 @@
 services:
   push-sink:
     read_only: true
-    image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
+    image: ${DNEVNIK3_APP_IMAGE:-dnevnik3-app}
     pull_policy: never
     command: ["node", "tests/push-sink.mjs"]
     depends_on: [valkey, api-staff]

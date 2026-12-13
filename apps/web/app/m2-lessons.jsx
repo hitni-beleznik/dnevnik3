@@ -74,8 +74,14 @@ export function Tests({ t,entry,pupils,cache,revision,outbox,write,onBack }) {
   const [month,setMonth] = useState(today().slice(0,7));
   const tests = projectedTests(resource.data,outbox,entry);
   const own = row=>row.own && (row.assignment_id===entry.id || !row.assignment_id && !entry.group_name && row.subject===entry.subject);
-  const batched = row => row.graded || outbox.some(op=>op.payload.type==='bulk_grades' && op.payload.test===row.id &&
-    ['pending','applied'].includes(op.status));
+  function roster(row) {
+    const marks = new Map((row.roster ?? []).filter(pupil=>pupil.value!=null).map(pupil=>[pupil.id,pupil.value]));
+    for (const op of outbox.filter(op=>op.status==='pending' && op.payload.type==='bulk_grades' && op.payload.test===row.id)) {
+      for (const entry of op.payload.entries) marks.set(entry.student,entry.value);
+    }
+    return (row.roster ?? pupils).map(person=>({ ...person,value:marks.get(person.id) }));
+  }
+  const batched = row => row.graded || roster(row).some(pupil=>pupil.value!=null);
 
   async function deleteTest(test) {
     if (confirm(t('Да ли желите да избришете заказану проверу?'))) {
@@ -85,11 +91,11 @@ export function Tests({ t,entry,pupils,cache,revision,outbox,write,onBack }) {
   }
   return <Screen t={t} title="Писмени задаци" context={entry.label} onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
-    {bulk ? <Bulk t={t} pupils={pupils} exam={bulk} cancel={()=>setBulk(undefined)} submit={async entries => {
+    {bulk ? <Bulk t={t} pupils={roster(tests.find(row=>row.id===bulk.id) ?? bulk)} exam={bulk} cancel={()=>setBulk(undefined)} submit={async entries => {
       if (await write({ type:'bulk_grades',assignment:entry.id,test:bulk.id,entries })) setBulk(undefined);
     }}/> : <>
       {!edit ? <div className="actions"><button className="primary" onClick={()=>setEdit({ test_date:today() })}>{t('Закажи проверу')}</button></div> :
-        <TestForm t={t} test={edit} tests={tests} cancel={()=>setEdit(undefined)} submit={async fields=>{
+        <TestForm t={t} test={edit} tests={tests} entry={entry} cancel={()=>setEdit(undefined)} submit={async fields=>{
           if (await write({ type:edit.id?'test_update':'test_create',assignment:entry.id,...fields,...(edit.id?{ test:edit.id }:{}) })) {
             setMonth(fields.date.slice(0,7));
             setEdit(undefined);
@@ -103,8 +109,8 @@ export function Tests({ t,entry,pupils,cache,revision,outbox,write,onBack }) {
             <span className="badge accent">{t(testKinds[row.kind])}</span></div>
           <p>{t(row.note)}</p>{row.pending && <small>{t('Чека слање')}</small>}
           {own(row) && <div className="actions">
-            {entry.numeric_grades && row.test_date <= today() && !batched(row) &&
-              <button onClick={()=>{ setEdit(undefined);setBulk(row); }}>{t('Унеси оцене')}</button>}
+            {entry.numeric_grades && row.test_date <= today() && roster(row).some(pupil=>pupil.value==null) &&
+              <button onClick={()=>{ setEdit(undefined);setBulk(row); }}>{t(batched(row)?'Допуни оцене':'Унеси оцене')}</button>}
             {batched(row) ? <span className="badge good">{t('Оцене су унете')}</span> : <>
               <button onClick={()=>setEdit(row)}>{t('Измени проверу')}</button>
               <button onClick={()=>deleteTest(row.id)}>{t('Избриши проверу')}</button>
@@ -116,30 +122,33 @@ export function Tests({ t,entry,pupils,cache,revision,outbox,write,onBack }) {
   </Screen>;
 }
 
-function TestForm({ t,test,tests,cancel,submit }) {
+function TestForm({ t,test,tests,entry,cancel,submit }) {
   const [date,setDate] = useState(test.test_date);
+  const [kind,setKind] = useState(test.kind ?? Object.keys(testKinds)[0]);
   const [busy,setBusy] = useState(false);
   const monday = mondayOf(date);
-  const scheduled = tests.filter(row=>row.id!==test.id);
+  const counts = type=>entry.count_short_checks!==false || type!=='quiz';
+  const scheduled = counts(kind) ? tests.filter(row=>row.id!==test.id && counts(row.kind)) : [];
+  const inYear = date>=entry.starts_on && date<=entry.ends_on;
   const used = scheduled.some(row=>row.test_date===date);
   const count = scheduled.filter(row=>mondayOf(row.test_date)===monday).length;
   return <form className="panel stack" onSubmit={async event=>{
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setBusy(true);
-    try { await submit({ date,kind:data.get('kind'),note:data.get('note') }); }
+    try { await submit({ date,kind,note:data.get('note') }); }
     finally { setBusy(false); }
   }}>
     <h2>{t(test.id?'Измена провере':'Нова провера')}</h2>
-    <CalendarInput t={t} value={date} onChange={event=>event.target.value && setDate(event.target.value)}/>
-    <label>{t('Врста провере')}<select name="kind" defaultValue={test.kind}>
+    <CalendarInput t={t} value={date} min={entry.starts_on} max={entry.ends_on} onChange={event=>event.target.value && setDate(event.target.value)}/>
+    <label>{t('Врста провере')}<select name="kind" value={kind} onChange={event=>setKind(event.target.value)}>
       {Object.entries(testKinds).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
     </select></label>
     <Note t={t} label="Градиво" defaultValue={test.note} required/>
     {used && <p className="notice error" role="status">{t('Тог дана већ има заказана провера.')}</p>}
     {count>=2 && <p className="notice" role="status">{t(count>=3 ? 'У овој недељи већ су заказане три провере.' :
       'Ово је трећа провера у недељи.')}</p>}
-    <div className="actions"><button className="primary" disabled={busy||used||count>=3}>{t('Сачувај проверу')}</button>
+    <div className="actions"><button className="primary" disabled={busy||!inYear||used||count>=3}>{t('Сачувај проверу')}</button>
       <button type="button" onClick={cancel}>{t('Откажи')}</button></div>
   </form>;
 }
@@ -161,10 +170,10 @@ function Bulk({ t,pupils,exam,cancel,submit }) {
       <thead><tr><th scope="col">{t('Ученик')}</th><th scope="col">{t('Оцена')}</th></tr></thead>
       <tbody>{pupils.map(pupil=><tr key={pupil.id}>
         <th scope="row">{t(name(pupil))}</th>
-        <td><input inputMode="numeric" pattern="[1-5]" maxLength={1} name={pupil.id} aria-label={t('Оцена')+' · '+t(name(pupil))}/></td>
+        <td>{pupil.value ?? <input inputMode="numeric" pattern="[1-5]" maxLength={1} name={pupil.id} aria-label={t('Оцена')+' · '+t(name(pupil))}/>}</td>
       </tr>)}</tbody>
     </table></div>
-    <p role="status">{t('Попуњено')} {count} / {pupils.length}</p>
+    <p role="status">{t('Попуњено')} {count} / {pupils.filter(pupil=>pupil.value==null).length}</p>
     <div className="actions"><button className="primary" disabled={!count||busy}>{t('Сачувај оцене')}</button>
       <button type="button" onClick={cancel}>{t('Откажи')}</button></div>
   </form>;
@@ -174,33 +183,62 @@ export function Homework({ t,entry,cache,revision,write,outbox,onBack }) {
   const path = '/assignments/'+entry.id+'/homework';
   const resource = useResource('staff',path,{ cacheKey:cache(path),revision });
   const [busy,setBusy] = useState(false);
-  const local = outbox.filter(op=>op.assignment===entry.id && op.status==='pending' && op.payload.type==='homework')
-    .map(op=>({ id:op.id,given_on:op.payload.date,due_on:op.payload.due,body:op.payload.note,pending:true }));
+  const [edit,setEdit] = useState();
+  const records = new Map((resource.data ?? []).map(row=>[row.id,row]));
+  for (const op of outbox.filter(op=>op.assignment===entry.id && op.status==='pending')) {
+    const data = op.payload;
+    if (data.type==='homework_delete') records.delete(data.homework);
+    if (data.type==='homework' || data.type==='homework_update') {
+      const id = data.homework ?? op.id;
+      records.set(id,{ id,given_on:data.date,due_on:data.due,body:data.note,pending:true });
+    }
+  }
+  const rows = [...records.values()].sort((a,b)=>b.given_on.localeCompare(a.given_on));
+  async function saveHomework(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setBusy(true);
+    try {
+      if (await write({
+        ...(edit ? { type:'homework_update',homework:edit.id } : { type:'homework' }),assignment:entry.id,
+        date:data.get('date'),due:data.get('due')||undefined,note:data.get('note'),
+      })) {
+        form.reset();
+        setEdit(undefined);
+      }
+    } finally { setBusy(false); }
+  }
+  async function removeHomework(id) {
+    if (!confirm(t('Избрисати домаћи задатак? Породице га више неће видети.'))) return;
+    setBusy(true);
+    try { await write({ type:'homework_delete',assignment:entry.id,homework:id }); }
+    finally { setBusy(false); }
+  }
   return <Screen t={t} title="Домаћи задаци" context={entry.label+' · '+entry.subject} onBack={onBack}>
-    <form className="panel stack" onSubmit={async event=>{
-      event.preventDefault();
-      const form = event.currentTarget;
-      const data = new FormData(form);
-      setBusy(true);
-      try {
-        if (await write({ type:'homework',assignment:entry.id,date:data.get('date'),due:data.get('due')||undefined,note:data.get('note') })) form.reset();
-      } finally { setBusy(false); }
-    }}>
-      <h2>{t('Задај домаћи')}</h2>
+    <form className="panel stack" onSubmit={saveHomework} key={edit?.id??'new'}>
+      <h2>{t(edit?'Измена домаћег задатка':'Задај домаћи')}</h2>
       <div className="form-row">
-        <CalendarInput t={t} defaultValue={today()}/>
-        <CalendarInput t={t} label="Рок" name="due" required={false}/>
+        <CalendarInput t={t} defaultValue={edit?.given_on??today()}/>
+        <CalendarInput t={t} label="Рок" name="due" required={false} defaultValue={edit?.due_on}/>
       </div>
-      <Note t={t} label="Задатак" required/>
-      <div className="actions"><button className="primary" disabled={busy}>{t('Сачувај домаћи')}</button></div>
+      <Note t={t} label="Задатак" required defaultValue={edit?.body}/>
+      <div className="actions">
+        <button className="primary" disabled={busy}>{t(edit?'Сачувај измене':'Сачувај домаћи')}</button>
+        {edit && <button type="button" onClick={()=>setEdit(undefined)}>{t('Откажи')}</button>}
+      </div>
     </form>
     <section className="panel">
       <h2>{t('Задати домаћи')}</h2>
       <ResourceStatus t={t} resource={resource}/>
-      {resource.data?.length===0 && !local.length && <p>{t('Још нема задатих домаћих.')}</p>}
-      <ul className="m2-list">{[...local,...(resource.data??[])].map(row=><li key={row.id}><strong>{displayDate(row.given_on)}</strong>
+      {resource.data && !rows.length && <p>{t('Још нема задатих домаћих.')}</p>}
+      <ul className="m2-list">{rows.map(row=><li key={row.id}><strong>{displayDate(row.given_on)}</strong>
         {row.pending && <small>{t('Чека слање')}</small>}
         <p>{t(row.body)}</p>{row.due_on && <small>{t('Рок')} {displayDate(row.due_on)}</small>}
+        {row.editable && !edit && <div className="actions">
+          <button onClick={()=>setEdit(row)} disabled={busy}>{t('Измени домаћи')}</button>
+          <button onClick={()=>removeHomework(row.id)} disabled={busy}>{t('Избриши домаћи')}</button>
+        </div>}
       </li>)}</ul>
     </section>
   </Screen>;

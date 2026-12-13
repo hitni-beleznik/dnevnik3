@@ -16,16 +16,27 @@ export async function independentEntry(client,op,input) {
       [op.id,op.school,op.year,input.classId,input.term,input.date]));
       return true;
     case 'absence_decision': {
-      if (input.request) requireChange(await client.query(`
+      await client.query('select app.lock_absence_decision($1,$2,$3)',[op.school,op.year,input.absence]);
+      const { rows:[pending] } = input.request ? { rows:[] } : await client.query(
+        "select id from justification_requests where (school_id,school_year_id,absence_id)=($1,$2,$3) and status='pending'",
+        [op.school,op.year,input.absence]);
+      const request = input.request ?? pending?.id;
+      if (request) requireChange(await client.query(`
         update justification_requests set status=$5,decided_by=app.current_user(),decided_at=statement_timestamp()
         where (school_id,school_year_id,absence_id,id)=($1,$2,$3,$4) and status='pending'`,
-      [op.school,op.year,input.absence,input.request,input.decision === 'justified' ? 'approved' : 'rejected']));
+      [op.school,op.year,input.absence,request,input.decision === 'justified' ? 'approved' : 'rejected']));
       else requireChange(await client.query(`
         update absences set status=$4,decided_by=app.current_user(),decided_at=statement_timestamp()
         where (school_id,school_year_id,id)=($1,$2,$3) and status='unresolved'`,
       [op.school,op.year,input.absence,input.decision]));
       return true;
     }
+    case 'council_reopen_request':
+      await client.query('select app.request_council_reopen($1,$2,$3,$4,$5)',[op.id,op.school,op.year,input.council,input.reason]);
+      return true;
+    case 'council_reopen_approve':
+      await client.query('select app.approve_council_reopen($1,$2,$3)',[op.school,op.year,input.request]);
+      return true;
     case 'discipline_open':
       requireChange(await client.query(`
         insert into disciplinary_cases(id,school_id,class_id,student_id,opened_by,offence_type)
@@ -39,7 +50,7 @@ export async function independentEntry(client,op,input) {
     case 'discipline_decision':
     case 'discipline_execution':
       await client.query('select app.advance_disciplinary_case($1,$2,$3,$4,$5,$6,$7,$8)',[
-        op.school,op.year,input.caseId,input.type,input.note,input.measure,input.work,input.hours,
+        op.school,op.year,input.caseId,input.type,input.note,input.measure,input.work,input.minutes === undefined ? input.hours : input.minutes / 60,
       ]);
       return true;
     default:
@@ -94,6 +105,26 @@ export async function assignmentEntry(client,op,input,assignment) {
       await client.query(`
         insert into homework(id,school_id,assignment_id,given_on,due_on,body) values($1,$2,$3,$4,$5,$6)`,
       [op.id,op.school,assignment.id,input.date,input.due,input.note]);
+      return true;
+    case 'homework_update':
+      requireChange(await client.query(`
+        update homework set given_on=$4,due_on=$5,body=$6 where (school_id,assignment_id,id)=($1,$2,$3)`,
+      [op.school,assignment.id,input.homework,input.date,input.due,input.note]));
+      return true;
+    case 'homework_delete': {
+      const { rows:[row] } = await client.query(`
+        select app.delete_staff_record('homework',id) as removed from homework
+        where (school_id,assignment_id,id)=($1,$2,$3)`,[op.school,assignment.id,input.homework]);
+      if (!row?.removed) throw new Failure(403,'record_unavailable');
+      return true;
+    }
+    case 'proposal_update':
+      requireChange(await client.query(`
+        update final_grades set proposed_value=$7,proposed_descriptive=$8,proposed_at=statement_timestamp()
+        where (school_id,class_id,subject_id,student_id,term,proposed_by)=($1,$2,$3,$4,$5,$6)
+          and exists(select from teaching_assignments a where a.id=$9 and (a.group_id is null or exists(
+            select from class_group_members g where g.group_id=a.group_id and g.student_id=$4)))`,
+      [op.school,classId,subject,input.student,input.term,actor,input.value,input.descriptive,assignment.id]));
       return true;
     case 'descriptive':
       await client.query('select app.record_descriptive($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[

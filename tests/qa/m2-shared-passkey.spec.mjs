@@ -12,7 +12,7 @@ const button = (page,name) => page.getByRole('button',{ name,exact:true });
 const live = user => sql('select id,revoked_at is not null as revoked,extract(epoch from expires_at-created_at)::int as seconds from sessions where user_id=$1 order by created_at',[user]);
 
 async function sharedSignIn(context,page,data = seedTeacher({ pupils:TWO })) {
-  await authenticator(context,page);
+  await authenticator(context,page,'usb');
   await page.goto(origin + '/#setup=' + data.setup);
   await page.getByLabel('Дељени рачунар').check();
   await button(page,'Пријави ме').click();
@@ -68,7 +68,7 @@ test.describe('SHC shared-computer mode',() => {
     expect(lessonsFor(data.assignment)).toHaveLength(1);
   });
 
-  test.fail('SHC-E19 on a shared computer the teacher is also told „Час је уписан.” [BUG-038]',async ({ page,context }) => {
+  test('SHC-E19 on a shared computer the teacher is also told „Час је уписан.” [BUG-038]',async ({ page,context }) => {
     const data = await sharedSignIn(context,page);
     await button(page,'Упиши час').click();
     await page.getByLabel('Наставна јединица *').fill('Час са потврдом');
@@ -116,7 +116,7 @@ test.describe('SHC shared-computer mode',() => {
   test('SHC-E17 the server keeps the ten minutes itself: background reads do not extend them and a lapsed session cannot be revived',async ({ page,context,request,guard }) => {
     const data = await sharedSignIn(context,page);
     const [{ id }] = live(data.teacher);
-    const cookie = (await context.cookies()).find(value => value.name === '__Host-razrednik-staff');
+    const cookie = (await context.cookies()).find(value => value.name === '__Host-dnevnik3-staff');
     const headers = { cookie:cookie.name + '=' + cookie.value,origin };
     valkey('EXPIRE','active:' + id,'120');
     // The open page polls every 3.5 seconds; those reads must not count as activity.
@@ -140,7 +140,7 @@ test.describe('SHC shared-computer mode',() => {
     const [{ id,seconds }] = live(data.teacher);
     expect(seconds).toBeGreaterThan(7100);
     expect(seconds).toBeLessThanOrEqual(7200);
-    const cookie = (await context.cookies()).find(value => value.name === '__Host-razrednik-staff');
+    const cookie = (await context.cookies()).find(value => value.name === '__Host-dnevnik3-staff');
     expect(cookie.expires - Date.now()/1000,'the cookie lives no longer than the session').toBeLessThanOrEqual(7200);
     const headers = { cookie:cookie.name + '=' + cookie.value,origin,'content-type':'application/json' };
     expect((await request.post(origin + '/api/v1/me/activity',{ headers,data:'{}' })).status()).toBe(200);
@@ -150,7 +150,7 @@ test.describe('SHC shared-computer mode',() => {
 
   test('SHC-E6 the “sign out” button ends the session on the server and clears the screen',async ({ page,context,request }) => {
     const data = await sharedSignIn(context,page);
-    const cookie = (await context.cookies()).find(value => value.name === '__Host-razrednik-staff');
+    const cookie = (await context.cookies()).find(value => value.name === '__Host-dnevnik3-staff');
     await button(page,'Безбедност').click();
     await button(page,'Одјави се').click();
     await expect(page.getByRole('heading',{ name:'Пријава',exact:true })).toBeVisible();
@@ -163,7 +163,7 @@ test.describe('SHC shared-computer mode',() => {
   test('SHC-N1 a parent on a shared computer gets the same two hours and nothing stored',async ({ page,context }) => {
     const data = seedTeacher({ pupils:TWO });
     const invite = seedGuardian(data.students[0].id);
-    await authenticator(context,page);
+    await authenticator(context,page,'usb');
     await page.goto(parentOrigin + '/?plane=parent#invite=' + invite.invite);
     await page.getByLabel('Дељени рачунар').check();
     await expect(page.getByText('Пријава траје до два сата. После десет минута без активности бићете одјављени.')).toBeVisible();
@@ -192,23 +192,23 @@ test.describe('SHC shared-computer mode',() => {
     await expectNoSideScroll(page);
   });
 
-  test.fail('SHC-E20 the idle sign-out ends the session in the register itself, not only in the cache [BUG-024]',async ({ page,context,request,guard }) => {
+  test('SHC-E20 the idle sign-out ends the session in the register itself, not only in the cache [BUG-024]',async ({ page,context,request,guard }) => {
     await page.clock.install();
     const data = await sharedSignIn(context,page);
     const [{ id }] = live(data.teacher);
-    const cookie = (await context.cookies()).find(value => value.name === '__Host-razrednik-staff');
+    const cookie = (await context.cookies()).find(value => value.name === '__Host-dnevnik3-staff');
     guard.allow(status(401));
     // Ten real minutes without activity: the server's idle mark lapses first, then the page signs out.
     valkey('DEL','active:' + id);
     await page.clock.fastForward('10:01');
     await expect(page.getByRole('heading',{ name:'Пријава',exact:true })).toBeVisible();
-    expect(live(data.teacher).map(row => row.revoked),'the session row is revoked').toEqual([true]);
+    await expect.poll(()=>live(data.teacher).map(row => row.revoked),{ message:'the session row is revoked' }).toEqual([true]);
     // If the cache loses its flag (flush, restore, fail-over), the two-hour cookie must still be dead.
     valkey('DEL','shared:' + id);
     expect((await request.get(origin + '/api/v1/home',{ headers:{ cookie:cookie.name + '=' + cookie.value },failOnStatusCode:false })).status()).toBe(401);
   });
 
-  test.fail('SHC-N3 a new passkey is not saved on a shared computer [BUG-021]',async ({ request }) => {
+  test('SHC-N3 a new passkey is not saved on a shared computer [BUG-021]',async ({ request }) => {
     const data = seedTeacher({ pupils:TWO });
     // „Подесите приступ” plus „Дељени рачунар”: the server is asked for registration options in shared mode.
     const response = await options(request,'staff',{ link:data.setup,shared:true });
@@ -286,7 +286,7 @@ test.describe('PKN passkey naming',() => {
     expect(names[0]).toMatch(/^Проба Проверић · ОШ „Пробна школа \d+”$/);
   });
 
-  test.fail('PKN-E1 an account without a stored name still gets a readable passkey name [BUG-037]',async ({ request }) => {
+  test('PKN-E1 an account without a stored name still gets a readable passkey name [BUG-037]',async ({ request }) => {
     const data = seedTeacher({ pupils:TWO });
     const invite = seedGuardian(data.students[0].id,{ name:['',''] });
     const user = await shown(await options(request,'parent',{ invite:invite.invite }));

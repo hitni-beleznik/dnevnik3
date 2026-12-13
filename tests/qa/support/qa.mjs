@@ -164,7 +164,7 @@ export function makeSession(user,plane = 'staff') {
       values($1,$2,$3,$4,sha256(convert_to($5,'UTF8')),now()+interval '1 hour')`,[session,user,device,plane,secret]],
     ...(plane === 'staff' ? [['insert into app.device_state(device_id,last_online_sync_at) values($1,now())',[device]]] : []),
   ]);
-  return { cookie:'__Host-razrednik-' + plane + '=' + session + '.' + secret,device,session };
+  return { cookie:'__Host-dnevnik3-' + plane + '=' + session + '.' + secret,device,session };
 }
 
 /** A grade written straight into the register by another teacher's hand (for visibility checks). */
@@ -180,11 +180,11 @@ export const today = () => new Intl.DateTimeFormat('sv-SE',{ timeZone:'Europe/Be
 export const shiftDate = (iso,days) => new Date(Date.parse(iso + 'T12:00:00Z') + days*86400000).toISOString().slice(0,10);
 export const display = iso => iso.split('-').reverse().join('.') + '.';
 
-export async function authenticator(context,page) {
+export async function authenticator(context,page,transport = 'internal') {
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator',{ options:{
-    protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,
+    protocol:'ctap2',transport,hasResidentKey:true,hasUserVerification:true,
     isUserVerified:true,automaticPresenceSimulation:true,
   } });
   return { cdp,authenticatorId };

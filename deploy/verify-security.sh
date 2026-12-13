@@ -14,10 +14,10 @@ case $1 in
     reject_matches --hidden -g '!.git' -g '!pnpm-lock.yaml' -g '!verify-security.sh' \
       -e '-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|\b(AKIA|ASIA)[A-Z0-9]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b|\bxox[baprs]-[A-Za-z0-9-]{15,}\b|\bsk_(live|test)_[a-zA-Z0-9]{20,}\b' .
     pnpm audit --prod --audit-level high
-    pnpm list --recursive --prod --depth Infinity --json | node deploy/sbom.mjs >test-results/razrednik.cdx.json
+    pnpm list --recursive --prod --depth Infinity --json | node deploy/sbom.mjs >test-results/dnevnik3.cdx.json
     docker run --rm --read-only --tmpfs /tmp --mount "type=bind,source=$PWD/test-results,target=/artifacts,readonly" \
       ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde \
-      scan source --data-source=native -L /artifacts/razrednik.cdx.json | tee test-results/osv.log
+      scan source --data-source=native -L /artifacts/dnevnik3.cdx.json | tee test-results/osv.log
     ;;
   bundle)
     location=$(mktemp -d)

@@ -184,3 +184,17 @@ body:has(.dialog[open]) { overflow:hidden; }
 .superseded-mark { text-decoration:line-through; }
 .correction-chain { border-left:2px solid var(--color-border); padding-left:12px; }
 .day-strip button[aria-pressed=true], button[aria-pressed=true] { border-color:var(--color-accent); background:var(--color-accent-soft); color:var(--color-accent); }
+
+.council-pupils { display: grid; gap: 1rem; }
+.council-pupil { padding: .85rem; border: 1px solid var(--color-border-input); border-radius: .75rem; min-width: 0; }
+.council-pupil-header { display: grid; grid-template-columns: minmax(0,1fr) minmax(14rem,1fr); align-items: start; gap: .75rem; }
+.council-pupil-header h2 { overflow-wrap: anywhere; }
+.council-behaviour select { width: 100%; }
+.council-subjects { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap: .75rem; }
+.council-subject { min-width: 0; overflow-wrap: anywhere; gap: .25rem; }
+.council-subject :is(input,select) { width: 100%; }
+.discipline-student-name { overflow-wrap: anywhere; }
+.discipline-students { width: 100%; min-width: 0; }
+@media (max-width: 520px) {
+  .council-pupil-header { grid-template-columns: minmax(0,1fr); gap: .4rem; }
+}

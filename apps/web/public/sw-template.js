@@ -33,7 +33,7 @@ self.addEventListener('fetch', event => {
   }
 });
 const titles = {
-  grade:'Нова оцена',absence:'Нови изостанак',login_alert:'Нова пријава',
+  term_results_revising:'Закључне оцене се преиспитују',grade:'Нова оцена',absence:'Нови изостанак',login_alert:'Нова пријава',
   security_incident:'Безбедносно обавештење',transfer_guardian_disabled:'Проверите приступ старатеља',
   class_teacher_changed:'Промењен разредни старешина',
 };
@@ -42,7 +42,7 @@ self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() ?? {}; } catch { /* Use generic copy. */ }
   event.waitUntil(self.registration.showNotification(titles[payload.type] || 'Ново обавештење', {
-    body:'Отворите Разредник да бисте видели промене.', icon:'/icon-192.png', tag:payload.id || 'razrednik-update',
+    body:'Отворите Дневник3 да бисте видели промене.', icon:'/icon-192.png', tag:payload.id || 'dnevnik3-update',
     data:{ path:staffNotices.has(payload.type) ? '/#security' : '/?plane=parent' },
   }));
 });

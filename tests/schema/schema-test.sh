@@ -24,7 +24,7 @@ cleanup() {
     rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-image=razrednik-schema-test:17
+image=dnevnik3-schema-test:17
 docker build --quiet -f ../../packages/db/Dockerfile -t "$image" ../.. >/dev/null
 network=$(docker network create --internal "schema-test-${scratch##*.}")
 max_connections=100

@@ -19,7 +19,7 @@ function edges(entry, ref) {
   }
 }
 
-const root = 'razrednik';
+const root = 'dnevnik3';
 for (const project of projects) edges(project,root);
 if (!components.size) throw new Error('Production dependency inventory is empty');
 console.log(JSON.stringify({

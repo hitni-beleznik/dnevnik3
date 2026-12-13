@@ -7,7 +7,7 @@ const button = (page,name) => page.getByRole('button',{ name,exact:true });
 
 test('F7 shared sign-in has a two-hour limit, uses no offline storage, and expires on idle',async ({ page,context,request,guard },info)=>{
   const data = seedTeacher();
-  await authenticator(context,page);
+  await authenticator(context,page,'usb');
   await page.goto(origin+'/#setup='+data.setup);
   await page.getByLabel('Дељени рачунар').check();
   await page.getByText('Телефон без Google услуга',{ exact:true }).click();
@@ -33,7 +33,7 @@ test('F7 shared sign-in has a two-hour limit, uses no offline storage, and expir
   await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
   expect(one('select count(*)::int as total from lessons where class_id=$1',[data.classId]).total).toBe(1);
   expect(await page.evaluate(async ()=>(await indexedDB.databases()).map(row=>row.name))).not.toContain('dnevnik-register-v1');
-  const cookie = (await context.cookies()).find(value=>value.name==='__Host-razrednik-staff');
+  const cookie = (await context.cookies()).find(value=>value.name==='__Host-dnevnik3-staff');
   guard.allow(status(401));
   compose('exec','-T','valkey','valkey-cli','DEL','active:'+id);
   expect((await request.get(origin+'/api/v1/home',{ headers:{ cookie:cookie.name+'='+cookie.value } })).status()).toBe(401);
@@ -46,7 +46,7 @@ test('TC-06 account script follows the account into outbound e-mail',async ({ pa
   await expect(page.getByRole('heading',{ name:'Moja odeljenja' })).toBeVisible();
   await expect.poll(()=>one('select locale from users where id=$1',[data.teacher]).locale).toBe('sr-Latn');
   sql(`insert into jobs.mail_outbox(school_id,recipient,kind,dedupe) values($1,$2,'login','qa-latin:'||$2)`,[data.school,data.email]);
-  await expect.poll(async ()=>(await mailFor(request,data.email)).map(item=>item.subject)).toContain('Razrednik · Nova prijava na vaš nalog');
+  await expect.poll(async ()=>(await mailFor(request,data.email)).map(item=>item.subject)).toContain('Dnevnik3 · Nova prijava na vaš nalog');
 });
 
 test('S39 conversations reach only the guardian and assigned teacher and support quiet hours',async ({ page,context,browser,guard },info)=>{

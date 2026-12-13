@@ -14,7 +14,7 @@ export function Back({ t,onClick }) {
   return <button type="button" className="back" onClick={onClick}><ArrowLeft size={17}/>{t('Назад')}</button>;
 }
 
-export function Overview({ t,assignments,rosters,onSelect,onStaffView }) {
+export function Overview({ t,assignments,rosters,admin,onSelect,onStaffView }) {
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
@@ -22,6 +22,7 @@ export function Overview({ t,assignments,rosters,onSelect,onStaffView }) {
     <div className="actions">
       <button onClick={()=>onStaffView('discipline')}>{t('Дисциплински поступци')}</button>
       <button onClick={()=>onStaffView('changes')}>{t('Захтеви за измену')}</button>
+      {admin && <button onClick={()=>onStaffView('council-admin')}>{t('Управљање полугодиштима')}</button>}
     </div>
     <div className="assignment-grid">{assignments.map(entry => <section key={entry.id} className="panel class-card">
       <div className="class-top"><div className="icon-tile"><BookOpen size={22}/></div>
@@ -263,5 +264,5 @@ export function RecordsTabs({ t, grades, absences }) {
 
 export function OfflineNotice({ t, serverDown }) {
   return <div className="notice" role="status"><CloudOff size={20}/>
-    <span>{t(serverDown ? 'Сервер тренутно не ради. Ви можете да наставите, све се чува на уређају. Стање: status.razrednik.rs' : 'Нема везе. Можете да наставите са радом.')}</span></div>;
+    <span>{t(serverDown ? 'Сервер тренутно не ради. Ви можете да наставите, све се чува на уређају. Стање: status.dnevnik3.rs' : 'Нема везе. Можете да наставите са радом.')}</span></div>;
 }

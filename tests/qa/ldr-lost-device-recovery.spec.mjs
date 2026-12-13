@@ -33,8 +33,8 @@ test.describe('LDR lost-device recovery',() => {
     await expect.poll(async () => {
       mails = await mailFor(request,data.email);
       return mails.map(mail => mail.subject);
-    },{ timeout:30000 }).toEqual(expect.arrayContaining(['Разредник · Опоравак приступа','Разредник · Подесите приступ']));
-    const mailed = linkFromMail(mails.find(mail => mail.subject === 'Разредник · Подесите приступ').text);
+    },{ timeout:30000 }).toEqual(expect.arrayContaining(['Дневник3 · Опоравак приступа','Дневник3 · Подесите приступ']));
+    const mailed = linkFromMail(mails.find(mail => mail.subject === 'Дневник3 · Подесите приступ').text);
     expect(mailed,'the e-mail carries the same one-time link').toBe(setup);
     const fresh = await browser.newContext({ baseURL:origin,locale:'sr-RS',timezoneId:'Europe/Belgrade' });
     guard.watchContext(fresh);

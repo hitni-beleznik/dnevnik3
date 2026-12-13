@@ -183,33 +183,46 @@ export function Activities({ t,entry,student,records,outbox,write,onBack }) {
 
 export function TermGrades({ t,entry,pupils,cache,revision,outbox,write,onBack }) {
   const [term,setTerm] = useState(()=>currentTerm(entry));
+  const [editing,setEditing] = useState();
   const path = '/classes/'+entry.class_id+'/term?term='+term;
   const resource = useResource('staff',path,{ cacheKey:cache(path),revision });
   const proposals = new Map((resource.data?.entries??[]).filter(row=>row.subject_id===entry.subject_id).map(row=>[row.student_id,row]));
   for (const op of outbox.filter(op=>op.assignment===entry.id && op.status==='pending' &&
-    op.payload.type==='proposal' && op.payload.term===Number(term))) {
-    proposals.set(op.payload.student,{ proposed_value:op.payload.value,proposed_descriptive:op.payload.descriptive });
+    ['proposal','proposal_update'].includes(op.payload.type) && op.payload.term===Number(term))) {
+    proposals.set(op.payload.student,{ proposed_value:op.payload.value,proposed_descriptive:op.payload.descriptive,pending:true });
   }
   return <Screen t={t} title="Предлози закључних оцена" context={entry.label+' · '+entry.subject} onBack={onBack}>
-    <TermPicker t={t} term={term} setTerm={setTerm}/>
+    <TermPicker t={t} term={term} setTerm={value=>{ setEditing(undefined);setTerm(value); }}/>
     <MinimumWarning t={t} entry={entry} pupils={pupils}/>
     <ResourceStatus t={t} resource={resource}/>
     <section className="panel">
-      <ul className="m2-list">{pupils.map(pupil=><li key={pupil.id}>
-        <strong>{t(name(pupil))}</strong>
-        {term===currentTerm(entry) && entry.numeric_grades && <p className="muted">{t('Оцене у полугодишту')} {pupil.term_grade_count} / {entry.grade_minimum}</p>}
-        {proposals.has(pupil.id) ? <p>{t('Предлог')} · {proposals.get(pupil.id).proposed_value ?? t(proposals.get(pupil.id).proposed_descriptive)}
-          {(proposals.get(pupil.id).final_value||proposals.get(pupil.id).final_descriptive) && <>
-            {' → '}{proposals.get(pupil.id).final_value ?? t(proposals.get(pupil.id).final_descriptive)}</>}</p> :
-          resource.data?.council?.status==='closed' ? <p>{t('Полугодиште је закључено.')}</p> :
-            <Proposal key={term} t={t} numeric={entry.numeric_grades} pupil={pupil} save={fields=>
-              write({ type:'proposal',assignment:entry.id,student:pupil.id,term:Number(term),...fields })}/>}
-      </li>)}</ul>
+      <ul className="m2-list">{pupils.map(pupil=>{
+        const proposal = proposals.get(pupil.id);
+        const closed = resource.data?.council?.status==='closed';
+        const upcoming = term==='2' && today()<entry.term2_starts_on;
+        return <li key={pupil.id}>
+          <strong>{t(name(pupil))}</strong>
+          {term===currentTerm(entry) && entry.numeric_grades && <p className="muted">{t('Оцене у полугодишту')} {pupil.term_grade_count} / {entry.grade_minimum}</p>}
+          {proposal && <p>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}
+            {(proposal.final_value||proposal.final_descriptive) && <>
+              {' → '}{proposal.final_value ?? t(proposal.final_descriptive)}</>}</p>}
+          {closed && !proposal && <p>{t('Полугодиште је закључено.')}</p>}
+          {upcoming && !proposal && <p>{t('Предлози се уносе од')} {displayDate(entry.term2_starts_on)}</p>}
+          {!closed && !upcoming && (!proposal || editing===pupil.id) &&
+            <Proposal key={term} t={t} numeric={entry.numeric_grades} pupil={pupil} proposal={proposal}
+              cancel={()=>setEditing(undefined)} save={async fields=>{
+                const id = await write({ type:proposal?'proposal_update':'proposal',assignment:entry.id,student:pupil.id,term:Number(term),...fields });
+                if (id) setEditing(undefined);
+              }}/>}
+          {!closed && !upcoming && proposal?.own && editing!==pupil.id &&
+            <button onClick={()=>setEditing(pupil.id)}>{t('Измени предлог')}</button>}
+        </li>;
+      })}</ul>
     </section>
   </Screen>;
 }
 
-function Proposal({ t,numeric,pupil,save }) {
+function Proposal({ t,numeric,pupil,proposal,save,cancel }) {
   const [busy,setBusy] = useState(false);
   return <form className="form-row" onSubmit={async event=>{
     event.preventDefault();
@@ -219,9 +232,10 @@ function Proposal({ t,numeric,pupil,save }) {
     finally { setBusy(false); }
   }}>
     <label>{t('Предложена оцена')+' · '+t(name(pupil))}
-      {numeric ? <select name="mark" required defaultValue=""><option value="">{t('Изабери оцену')}</option>
-        {gradeChoices.map(value=><option key={value}>{value}</option>)}</select> : <input name="mark" required maxLength={2000}/>}
-    </label><button disabled={busy}>{t('Упиши предлог')}</button>
+      {numeric ? <select name="mark" required defaultValue={proposal?.proposed_value??''}><option value="">{t('Изабери оцену')}</option>
+        {gradeChoices.map(value=><option key={value}>{value}</option>)}</select> : <input name="mark" required maxLength={2000} defaultValue={proposal?.proposed_descriptive}/>}
+    </label><button disabled={busy}>{t(proposal?'Сачувај предлог':'Упиши предлог')}</button>
+    {proposal && <button type="button" onClick={cancel}>{t('Откажи')}</button>}
   </form>;
 }
 
@@ -245,19 +259,22 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
     ['pending','applied'].includes(op.status));
   const missing = data?.expected?.filter(expected=>!data.entries.some(row=>
     row.student_id===expected.student_id && row.subject_id===expected.subject_id)) ?? [];
-  const firstYear = entry.grade_level===1 && entry.school_level==='primary';
+  const window = data?.window;
+  const canClose = window?.can_close && today()>=window.opens_on && today()<=window.closes_on;
+  const descriptive = data?.descriptive;
 
   async function close(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    if (!confirm(t('Закључити полугодиште? После тога уноси за ово полугодиште остају закључани.'))) return;
+    const label = term==='1'?'прво полугодиште':'друго полугодиште';
+    if (!canClose || !confirm(t('Закључити '+label+' за '+entry.label+'? После тога уноси за ово полугодиште остају закључани.'))) return;
     const finals = data.entries.filter(proposal=>fields.has('final:'+proposal.id)).map(proposal=>{
       const mark = fields.get('final:'+proposal.id);
       return { proposal_id:proposal.id,...(proposal.proposed_value==null?{ descriptive:mark }:{ value:Number(mark) }) };
     });
     const behaviour = data.pupils.map(pupil=>{
       const mark = fields.get('behaviour:'+pupil.id);
-      return { student_id:pupil.id,...(firstYear?{ descriptive:mark }:{ value:Number(mark) }) };
+      return { student_id:pupil.id,...(descriptive?{ descriptive:mark }:{ value:Number(mark) }) };
     });
     setBusy(true);
     try { await write({ type:'council_close',council:council.id,finals,behaviour,minutes:fields.get('minutes') }); }
@@ -267,44 +284,54 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
     <TermPicker t={t} term={term} setTerm={setTerm}/>
     <ResourceStatus t={t} resource={resource}/>
     {data?.pupils && <section className="panel stack">
-      {!council && <div className="actions"><button className="primary" disabled={busy} onClick={async ()=>{
+      {!canClose && council?.status!=='closed' && <p className="notice" role="status">{window?.opens_on
+        ? t('Полугодиште се закључује од')+' '+displayDate(window.opens_on)+' '+t('до')+' '+displayDate(window.closes_on)
+        : t('У школском календару још нема последњег наставног дана за ово полугодиште.')}</p>}
+      {!council && <div className="actions"><button className="primary" disabled={busy||!canClose} onClick={async ()=>{
         setBusy(true);
         try { await write({ type:'council_open',classId:entry.class_id,term:Number(term),date:today() }); }
         finally { setBusy(false); }
       }}>{t('Отвори седницу')}</button></div>}
       {council?.status==='closed' && <><p className="badge good">{t('Полугодиште је закључено.')}</p><p>{t(council.minutes)}</p></>}
-      {closeQueued && council?.status!=='closed' && <p className="notice" role="status">{t('Закључење чека синхронизацију.')}</p>}
+      {closeQueued && council?.status!=='closed' && <p className="notice" role="status">{t('Закључење чека слање.')}</p>}
       {!!missing.length && <p className="notice">{t('Недостају предлози оцена')} · {missing.length}</p>}
       <form className="stack" key={term+'-'+council?.status} onSubmit={close}>
-        <div className="table-scroll"><table>
-          <thead><tr><th scope="col">{t('Ученик')}</th>{data.subjects.map(subject=>
-            <th scope="col" key={subject.id}>{t(subject.name)}</th>)}<th scope="col">{t('Владање')}</th></tr></thead>
-          <tbody>{data.pupils.map(pupil=><tr key={pupil.id}>
-            <th scope="row">{t(name(pupil))}</th>
-            {data.subjects.map(subject=>{
-              const proposal = data.entries.find(row=>row.student_id===pupil.id && row.subject_id===subject.id);
-              const required = data.expected.some(row=>row.student_id===pupil.id && row.subject_id===subject.id);
-              if (!proposal) return <td key={subject.id}>{required?t('Недостаје предложена оцена'):'—'}</td>;
-              const label = t('Закључна оцена')+' · '+t(name(pupil))+' · '+t(subject.name);
-              return <td key={subject.id}>{council?.status==='closed' ? proposal.final_value ?? t(proposal.final_descriptive??'—') : <>
-                <small>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}</small>
-                {proposal.proposed_value == null ? <input aria-label={label} name={'final:'+proposal.id} required defaultValue={proposal.proposed_descriptive} maxLength={2000}/> :
-                  <select aria-label={label} name={'final:'+proposal.id} defaultValue={proposal.proposed_value}>
-                    {gradeChoices.map(value=><option key={value}>{value}</option>)}</select>}
-              </>}</td>;
-            })}
-            <td>{pupil.measure && <p><small>{t('Васпитна мера')} · {t(pupil.measure)}</small></p>}
-              {council?.status==='closed' ? pupil.value ?? t(pupil.descriptive??'—') :
-                firstYear ? <input aria-label={t('Владање')+' · '+t(name(pupil))} name={'behaviour:'+pupil.id} maxLength={2000} required/> :
-                  <select aria-label={t('Владање')+' · '+t(name(pupil))} name={'behaviour:'+pupil.id} required defaultValue="">
-                    <option value="">{t('Изабери оцену')}</option>
-                    {gradeChoices.map(value=><option value={value} key={value}>{value} · {t(behaviourLabels[value-1])}</option>)}
-                  </select>}</td>
-          </tr>)}</tbody>
-        </table></div>
+        <div className="council-pupils">{data.pupils.map(pupil=><section className="stack council-pupil" key={pupil.id}>
+          <div className="council-pupil-header">
+            <h2>{t(name(pupil))}</h2>
+            <div className="council-behaviour">
+              {pupil.measure && <p><small>{t('Васпитна мера')} · {t(pupil.measure)}</small></p>}
+              <label>{t('Владање')}
+                {council?.status==='closed' ? <strong>{pupil.value == null ? t(pupil.descriptive??'—') :
+                  pupil.value+' · '+t(behaviourLabels[pupil.value-1])}</strong> :
+                  descriptive ? <input aria-label={t('Владање')+' · '+t(name(pupil))} name={'behaviour:'+pupil.id} maxLength={2000} required/> :
+                    <select aria-label={t('Владање')+' · '+t(name(pupil))} name={'behaviour:'+pupil.id} required defaultValue="">
+                      <option value="">{t('Изабери оцену')}</option>
+                      {gradeChoices.map(value=><option value={value} key={value}>{value} · {t(behaviourLabels[value-1])}</option>)}
+                    </select>}
+              </label>
+            </div>
+          </div>
+          <div className="council-subjects">{data.subjects.map(subject=>{
+            const proposal = data.entries.find(row=>row.student_id===pupil.id && row.subject_id===subject.id);
+            const required = data.expected.some(row=>row.student_id===pupil.id && row.subject_id===subject.id);
+            if (!proposal && !required) return null;
+            const label = t('Закључна оцена')+' · '+t(name(pupil))+' · '+t(subject.name);
+            return <div key={subject.id} className="council-subject stack">
+              <strong>{t(subject.name)}</strong>
+              {!proposal ? <small>{t('Недостаје предложена оцена')}</small> :
+                council?.status==='closed' ? <span>{proposal.final_value ?? t(proposal.final_descriptive??'—')}</span> : <>
+                  <small>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}</small>
+                  {proposal.proposed_value == null ? <input aria-label={label} name={'final:'+proposal.id} required defaultValue={proposal.proposed_descriptive} maxLength={2000}/> :
+                    <select aria-label={label} name={'final:'+proposal.id} defaultValue={proposal.proposed_value}>
+                      {gradeChoices.map(value=><option key={value}>{value}</option>)}</select>}
+                </>}
+            </div>;
+          })}</div>
+        </section>)}</div>
         {council?.status==='open' && !closeQueued && <>
           <Note t={t} name="minutes" label="Записник" required/>
-          <div className="actions"><button className="primary" disabled={busy||missing.length>0}>{t('Закључи полугодиште')}</button></div>
+          <div className="actions"><button className="primary" disabled={busy||!canClose||missing.length>0}>{t('Закључи полугодиште')}</button></div>
         </>}
       </form>
     </section>}

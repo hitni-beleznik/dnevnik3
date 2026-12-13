@@ -34,7 +34,7 @@ async function makeSession(user,plane,activeMembership = true) {
   await db.query('insert into sessions(id,user_id,device_id,plane,token_hash,expires_at) values($1,$2,$3,$4,$5,$6)',
     [session,user,device,plane,hash(token),new Date(Date.now()+3600000)]);
   if (plane==='staff' && activeMembership) await db.query('insert into app.device_state(device_id,last_online_sync_at) values($1,now())',[device]);
-  return { cookie:'__Host-razrednik-' + plane + '=' + session + '.' + token,device,session,token,
+  return { cookie:'__Host-dnevnik3-' + plane + '=' + session + '.' + token,device,session,token,
     privateKey:keys.privateKey.export({ format:'pem',type:'pkcs8' }) };
 }
 

@@ -139,7 +139,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
     const gradeResponse = child.waitForResponse(res=>res.url().includes('/children/'+data.child+'/grades') && res.status()===200);
     await signIn(child,'/?plane=parent#invite='+data.invite,'Лана Лугарић');
     expect((await (await gradeResponse).allHeaders())['x-data-source']).toBe('standby');
-    expect((await parent.cookies()).find(cookie=>cookie.name==='__Host-razrednik-parent')).toMatchObject({
+    expect((await parent.cookies()).find(cookie=>cookie.name==='__Host-dnevnik3-parent')).toMatchObject({
       domain:new URL(parentOrigin).hostname,path:'/',secure:true,httpOnly:true,sameSite:'Strict',
     });
     if (parentOrigin !== origin) {
@@ -208,7 +208,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
     await expect(page.getByText('Друга пријава',{ exact:true })).toBeVisible();
     await picture(page,info.project.name,'08-security');
     const cookies = await context.cookies();
-    expect(cookies.find(cookie=>cookie.name==='__Host-razrednik-staff')).toMatchObject({
+    expect(cookies.find(cookie=>cookie.name==='__Host-dnevnik3-staff')).toMatchObject({
       path:'/',secure:true,httpOnly:true,sameSite:'Strict',
     });
     page.once('dialog',dialog=>dialog.accept());
@@ -225,11 +225,11 @@ test('signed offline lesson and grade reach the guardian through the standby and
 
   const inbox = await browser.newPage({ viewport:{ width:1365,height:900 } });
   try {
-    const subject = 'Разредник · Пријава је пријављена као сумњива';
+    const subject = 'Дневник3 · Пријава је пријављена као сумњива';
     await expect.poll(async () => {
       const response = await request.get(mailpit+'/api/v1/messages');
       return (await response.json()).messages.map(mail=>mail.Subject);
-    }).toEqual(expect.arrayContaining([subject,'Разредник · Нова пријава на ваш налог']));
+    }).toEqual(expect.arrayContaining([subject,'Дневник3 · Нова пријава на ваш налог']));
     await inbox.goto(mailpit);
     await inbox.getByText(subject,{ exact:true }).click();
     await expect(inbox.getByText('nastavnik@example.invalid',{ exact:false }).first()).toBeVisible();
@@ -250,7 +250,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
 
   await page.getByRole('button',{ name:'Latinica' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang','sr-Latn');
-  await expect(page.getByRole('button',{ name:'Razrednik',exact:true })).toBeVisible();
+  await expect(page.getByRole('button',{ name:'Dnevnik3',exact:true })).toBeVisible();
   await expect(page.getByText('DEMO · Izmišljeni podaci')).toBeVisible();
   expect(thirdParty).toEqual([]);
   await expect.poll(()=>fixture('details',topic).audit).toBe(true);

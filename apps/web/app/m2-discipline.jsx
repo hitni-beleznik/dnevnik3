@@ -9,7 +9,15 @@ export function Discipline({ t,entry,pupils,revision,outbox,write,onBack }) {
   const resource = useResource('staff','/discipline',{ revision });
   const [busy,setBusy] = useState(false);
   const [open,setOpen] = useState();
+  const [student,setStudent] = useState('');
   const cases = (resource.data?.cases ?? []).filter(row=>!entry||row.class_id===entry.class_id);
+  for (const op of outbox.filter(op=>op.status==='pending' && op.payload.type==='discipline_open' &&
+    op.payload.classId===entry?.class_id && !cases.some(row=>row.id===op.id))) {
+    const pupil = pupils.find(item=>item.id===op.payload.student);
+    if (pupil) cases.unshift({ ...pupil,id:op.id,student_id:pupil.id,label:entry.label,offence_type:op.payload.offence,pending:true });
+  }
+  const pendingPupils = new Set(cases.filter(row=>row.pending).map(row=>row.student_id));
+  const chosen = pupils.find(pupil=>pupil.id===student);
   async function add(event,caseRow) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -19,7 +27,7 @@ export function Discipline({ t,entry,pupils,revision,outbox,write,onBack }) {
     const fields = type==='discipline_open' ? { classId:entry.class_id,student:data.get('student'),offence:data.get('offence') } :
       { caseId:caseRow.id };
     if (type==='discipline_decision') Object.assign(fields,{ measure:data.get('measure'),
-      work:data.get('work')?.trim()||undefined,hours:data.get('hours')?Number(data.get('hours')):undefined });
+      work:data.get('work')?.trim()||undefined,minutes:data.get('hours')?Number(data.get('hours')) * 60:undefined });
     setBusy(true);
     try {
       const scope = caseRow ? { id:caseRow.class_id,school:caseRow.school_id,year:caseRow.school_year_id } : entry;
@@ -31,19 +39,21 @@ export function Discipline({ t,entry,pupils,revision,outbox,write,onBack }) {
     {entry?.class_teacher && (open?.type==='discipline_open' ?
       <form className="panel stack" onSubmit={add}>
         <h2>{t('Нови поступак')}</h2>
-        <label>{t('Ученик')}<select name="student" required defaultValue="">
-          <option value="">{t('Изабери ученика')}</option>{pupils.map(pupil=><option value={pupil.id} key={pupil.id}>{t(name(pupil))}</option>)}
+        <label>{t('Ученик')}<select className="discipline-students" name="student" required value={student}
+          onChange={event=>setStudent(event.target.value)}>
+          <option value="">{t('Изабери ученика')}</option>{pupils.filter(pupil=>!pendingPupils.has(pupil.id)).map(pupil=><option value={pupil.id} key={pupil.id}>{t(name(pupil))}</option>)}
         </select></label>
+        {chosen && <p className="discipline-student-name">{t(name(chosen))}</p>}
         <label>{t('Врста повреде')}<select name="offence">
           <option value="minor">{t('Лакша повреда')}</option><option value="serious">{t('Тежа повреда')}</option></select></label>
         <Note t={t} label="Опис догађаја" required/>
         <Buttons t={t} busy={busy} cancel={()=>setOpen(undefined)} label="Покрени поступак"/>
-      </form> : <div className="actions"><button className="primary" onClick={()=>setOpen({ type:'discipline_open' })}>{t('Нови поступак')}</button></div>)}
+      </form> : <div className="actions"><button className="primary" onClick={()=>{ setStudent('');setOpen({ type:'discipline_open' }); }}>{t('Нови поступак')}</button></div>)}
     {!cases.length && resource.data && <p className="panel">{t('Нема евидентираних поступака.')}</p>}
     {cases.map(row=>{
-      const history = resource.data.steps.filter(step=>step.case_id===row.id);
+      const history = (resource.data?.steps ?? []).filter(step=>step.case_id===row.id);
       const hasHearing = history.some(step=>step.kind==='hearing');
-      const pending = outbox.some(op=>op.status==='pending' && op.payload.caseId===row.id);
+      const pending = row.pending || outbox.some(op=>op.status==='pending' && op.payload.caseId===row.id);
       const commands = [];
       if (row.status==='open' && !hasHearing && (row.class_teacher||row.director)) commands.push(['discipline_hearing','Упиши саслушање']);
       if (row.status==='open' && hasHearing && row.director) commands.push(['discipline_decision','Донеси одлуку']);
@@ -55,7 +65,7 @@ export function Discipline({ t,entry,pupils,revision,outbox,write,onBack }) {
         <ol className="m2-list">{history.map(step=><li key={step.id}><strong>{t(steps[step.kind])} · {displayDate(step.happened_at)}</strong>
           <p>{t(step.notes)}</p></li>)}</ol>
         {row.measure && <p><strong>{t('Мера')}</strong> · {t(row.measure)}</p>}
-        {resource.data.work.filter(item=>item.case_id===row.id).map(item=><div key={item.id}>
+        {(resource.data?.work ?? []).filter(item=>item.case_id===row.id).map(item=><div key={item.id}>
           <h3>{t('Друштвено-користан или хуманитарни рад')}</h3>
           <p>{t(item.description)} · {Number(item.hours)} {t('сати')}</p>{item.done_at && <p>{t('Завршен')} · {displayDate(item.done_at)}</p>}
         </div>)}
@@ -105,5 +115,59 @@ export function ChangeRequests({ t,revision,write,onBack }) {
           }}>{t({ forwarded:'Проследи директору',approved:'Одобри',rejected:'Одбиј' }[decision])}</button>)}</div>
       </li>)}</ul>
     </section>
+  </Screen>;
+}
+
+export function CouncilAdministration({ t,revision,outbox,write,onBack }) {
+  const resource = useResource('staff','/council-administration',{ revision });
+  const [busy,setBusy] = useState(false);
+  const [editing,setEditing] = useState();
+  async function submit(row,payload) {
+    setBusy(true);
+    try {
+      if (await write(payload,{ id:row.id,school:row.school_id,year:row.school_year_id })) setEditing(undefined);
+    } finally { setBusy(false); }
+  }
+  return <Screen t={t} title="Управљање полугодиштима" onBack={onBack}>
+    <ResourceStatus t={t} resource={resource}/>
+    {resource.data && <>
+      <section className="panel stack">
+        <h2>{t('Правила оцењивања')}</h2>
+        <p>{t(resource.data.settings.count_short_checks
+          ? 'Кратке провере се рачунају у дневно и недељно ограничење.'
+          : 'Кратке провере се не рачунају у дневно и недељно ограничење.')} · {t('верификовати по правилнику')}</p>
+        <p>{t('Разреди основне школе са описном оценом из владања')} · {resource.data.settings.descriptive_primary_behaviour_grades.join(', ')||'—'}
+          {' · '}{t('верификовати по правилнику')}</p>
+      </section>
+      <section className="panel stack">
+        <h2>{t('Поновно отварање полугодишта')}</h2>
+        {!resource.data.councils.length && <p>{t('Нема закључених полугодишта.')}</p>}
+        <ul className="m2-list">{resource.data.councils.map(row=>{
+          const pending = outbox.some(op=>['pending','applied'].includes(op.status) &&
+            (op.payload.type==='council_reopen_request' && op.payload.council===row.id && !row.request_id
+            || op.payload.type==='council_reopen_approve' && op.payload.request===row.request_id && !row.approved_at));
+          return <li key={row.id}>
+            <h3>{row.label} · {t(row.term==='1'?'Прво полугодиште':'Друго полугодиште')}</h3>
+            <p>{t('Рок за поновно отварање')} · {displayDate(row.deadline)}</p>
+            {row.reason && <p>{t(row.reason)}</p>}
+            {row.approved_at ? <p className="badge good">{t('Полугодиште је поново отворено.')}</p> :
+              (row.request_id || pending) && <p className="badge warn">{t(pending?'Чека слање':'Чека одобрење координатора')}</p>}
+            {row.can_request && !pending && (editing===row.id ?
+              <form className="stack" onSubmit={event=>{
+                event.preventDefault();
+                submit(row,{ type:'council_reopen_request',council:row.id,reason:new FormData(event.currentTarget).get('note') });
+              }}>
+                <Note t={t} label="Разлог поновног отварања" required/>
+                <Buttons t={t} busy={busy} cancel={()=>setEditing(undefined)} label="Пошаљи захтев"/>
+              </form> : <button disabled={busy} onClick={()=>setEditing(row.id)}>{t('Затражи поновно отварање')}</button>)}
+            {row.can_approve && !pending && <button className="primary" disabled={busy} onClick={()=>{
+              if (confirm(t('Поново отворити полугодиште за '+row.label+'? Родитељи ће добити обавештење да се оцене преиспитују.'))) {
+                submit(row,{ type:'council_reopen_approve',request:row.request_id });
+              }
+            }}>{t('Одобри поновно отварање')}</button>}
+          </li>;
+        })}</ul>
+      </section>
+    </>}
   </Screen>;
 }

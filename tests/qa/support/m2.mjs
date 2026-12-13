@@ -22,7 +22,7 @@ export function apiSession(user,plane = 'staff') {
     ...(plane === 'staff' ? [['insert into app.device_state(device_id,last_online_sync_at) values($1,now())',[device]]] : []),
   ]);
   return { user,plane,device,session,secret,seq:0,
-    cookie:'__Host-razrednik-' + plane + '=' + session + '.' + secret,
+    cookie:'__Host-dnevnik3-' + plane + '=' + session + '.' + secret,
     key:createPrivateKey(keys.privateKey.export({ format:'pem',type:'pkcs8' })) };
 }
 

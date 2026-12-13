@@ -124,8 +124,8 @@ test('M2 messaging and preferences authorize both planes independently', async (
 });
 
 test('session UUID and credentials from another session cannot authenticate', async () => {
-  assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session+'.'+data.otherStaff.token })).status,401);
-  assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session })).status,401);
+  assert.equal((await call('/api/v1/home',{ cookie:'__Host-dnevnik3-staff='+data.staff.session+'.'+data.otherStaff.token })).status,401);
+  assert.equal((await call('/api/v1/home',{ cookie:'__Host-dnevnik3-staff='+data.staff.session })).status,401);
 });
 
 test('ECDSA is verified before ingest and a gap in the sequence is refused', async () => {
@@ -275,7 +275,7 @@ test('SMTP delivers setup, recovery, guardian invitation and daily digest templa
   assert.equal(prefs.status,200,JSON.stringify(prefs.body));
   fixture('digest',data.parent);
   const subjects = ['Позив за родитеље','Подесите приступ','Опоравак приступа','Дневни преглед']
-    .map(subject=>'Разредник · '+subject);
+    .map(subject=>'Дневник3 · '+subject);
   await until(async () => {
     const res = await fetch('http://localhost:'+(process.env.MAILPIT_PORT ?? '8025')+'/api/v1/messages');
     const { messages } = await res.json();
@@ -314,5 +314,5 @@ test('mail quota holds one school without blocking another, and a final SMTP fai
   await until(()=>JSON.parse(fixture('mail-state')),{ held:true,sent:true,dead:1 });
   const metrics = execFileSync('docker',['compose','exec','-T','api-staff','node','-e',
     "fetch('http://localhost:8080/metrics').then(r=>r.text()).then(console.log)"],{ encoding:'utf8' });
-  assert.match(metrics,/razrednik_jobs_dead_letter_total\{task="mail"\} 1/);
+  assert.match(metrics,/dnevnik3_jobs_dead_letter_total\{task="mail"\} 1/);
 });

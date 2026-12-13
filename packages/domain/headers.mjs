@@ -7,4 +7,4 @@ export const securityHeaders = {
   'cross-origin-opener-policy':'same-origin',
   'cross-origin-resource-policy':'same-origin',
 };
-export const sessionCookie = plane => '__Host-razrednik-' + plane;
+export const sessionCookie = plane => '__Host-dnevnik3-' + plane;

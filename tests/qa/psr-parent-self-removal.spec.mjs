@@ -262,7 +262,7 @@ test.describe('PSR parent self-removal',() => {
       expect(await visitor.evaluate(async () => (await fetch('/papi/v1/me/account',{ method:'DELETE',
         headers:{ 'content-type':'application/json' },body:'{}' })).status)).toBe(401);
     } finally { await anonymous.close(); }
-    expect(cookie).toContain('__Host-razrednik-parent');
+    expect(cookie).toContain('__Host-dnevnik3-parent');
     expect(left(data.guardian.parent,data.child)).toMatchObject({ guardians:1,sessions:1,...KEPT });
   });
 

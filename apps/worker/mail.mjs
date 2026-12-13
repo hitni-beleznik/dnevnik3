@@ -4,7 +4,7 @@ import { translate } from '../../packages/domain/serbian.mjs';
 import { transaction } from '../api/db.mjs';
 
 export function mailText(kind, secret, locale) {
-  const title = 'Разредник';
+  const title = 'Дневник3';
   const staff = planeOrigin('staff');
   const parent = planeOrigin('parent');
   const messages = {
