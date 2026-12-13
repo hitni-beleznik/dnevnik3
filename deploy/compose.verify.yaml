@@ -1,4 +1,10 @@
 services:
+  api-staff:
+    environment:
+      D3_DEMO_DOCUMENTS: "0"
+  worker:
+    environment:
+      D3_DEMO_DOCUMENTS: "0"
   push-sink:
     read_only: true
     image: ${DNEVNIK3_APP_IMAGE:-dnevnik3-app}

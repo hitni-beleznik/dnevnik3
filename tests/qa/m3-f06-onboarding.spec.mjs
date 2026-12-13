@@ -219,7 +219,7 @@ test.describe('F06 school setup from CSV',() => {
     // The same pupil in Latin with the same number is recognised.
     expect((await upload(request,who,scope,'pupils','first,last,class,roll\nNjegoš,PETROVIĆ,V-91,1')).body.rows[0].action).toBe('unchanged');
     // Latin without diacritics is another spelling: a free number makes a new pupil, a taken number is a conflict.
-    expect((await upload(request,who,scope,'pupils','first,last,class,roll\nNjegos,Petrovic,V-91,1',false)).body.rows[0].error).toBe('record_conflict');
+    expect((await upload(request,who,scope,'pupils','first,last,class,roll\nNjegos,Petrovic,V-91,1',false)).body.rows[0].error).toBe('register_roll_taken');
     expect((await upload(request,who,scope,'pupils','first,last,class,roll\nNjegos,Petrovic,V-91,3',false)).body.rows[0].action).toBe('create');
     // A guardian row for a name that fits two pupils is refused.
     await upload(request,who,scope,'classes','label,grade,shift\nV-92,5,A');
@@ -398,7 +398,7 @@ test.describe('F06 school setup from CSV',() => {
     const pupils = 'first,last,class,roll\nАна,Анић,V-91,1\n\nБора,Борић,V-99,2\nВера,Верић,V-91,1\n"Гора\nна",Горић,V-91,3\nДара,Дарић,V-91,4';
     const result = await upload(request,who,scope,'pupils',pupils);
     expect(result.body).toMatchObject({ committed:false,applied:0 });
-    expect(result.body.rows).toMatchObject([{ line:2,action:'create' },{ line:4,error:'class_unavailable' },{ line:5,error:'record_conflict' },
+    expect(result.body.rows).toMatchObject([{ line:2,action:'create' },{ line:4,error:'class_unavailable' },{ line:5,error:'register_roll_taken' },
       { line:6,action:'create' },{ line:8,action:'create' }]);
     expect(one('select count(*)::int as count from students where school_id=$1',[data.school]).count).toBe(0);
     await upload(request,who,scope,'pupils','first,last,class,roll\nАна,Анић,V-91,1');

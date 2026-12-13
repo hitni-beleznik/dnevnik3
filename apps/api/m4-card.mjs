@@ -42,6 +42,12 @@ export function photoRoutes(app,prefix,{security,plane}) {
     return {saved:true};
   },{write:true}));
 
+  app.post(prefix+'/students/photo/remove',body(z.strictObject({student:uuid})),
+    req=>security.run(req,async client=>{
+      await client.query('select app.save_pupil_photo($1,null)',[req.body.student]);
+      return {saved:true};
+    },{write:true}));
+
   app.post(prefix+'/students/notes',body(z.strictObject({student:uuid,notes:z.string().trim().max(2000)})),
     req=>security.run(req,async client=>{
       const { student,notes }=req.body;

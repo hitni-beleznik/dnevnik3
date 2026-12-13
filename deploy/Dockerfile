@@ -1,5 +1,4 @@
 FROM node:22-bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
@@ -13,6 +12,9 @@ COPY packages/sync/package.json packages/sync/
 RUN pnpm install --frozen-lockfile
 COPY apps ./apps
 COPY packages ./packages
+ARG D3_BUILD=demo
+RUN case "$D3_BUILD" in demo) mode=true ;; production) mode=false ;; *) exit 1 ;; esac \
+  && printf 'export const demoBuild = %s;\n' "$mode" >packages/domain/build-mode.mjs
 COPY deploy/service-worker.mjs deploy/web.mjs deploy/static.mjs deploy/staff-supervisor.mjs deploy/
 COPY tests/fixture.mjs tests/push-sink.mjs tests/
 RUN pnpm --filter @dnevnik3/web exec next build --webpack && node deploy/service-worker.mjs && rm -rf apps/web/.next

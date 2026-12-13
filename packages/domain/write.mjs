@@ -64,6 +64,7 @@ export const payload = z.discriminatedUnion('type', [
   z.strictObject({ type:z.literal('council_reopen_approve'),request:uuid }),
   z.strictObject({
     type:z.literal('council_close'),council:uuid,minutes:detail.optional(),finals:z.array(assessment).max(1000),
+    unrated:z.array(z.strictObject({student_id:uuid,subject_id:uuid})).max(1000).optional(),
     behaviour:z.array(z.strictObject({ student_id:uuid,value:mark.optional(),descriptive:detail.optional(),
       note:text(z.string().max(300)).optional() }).refine(op => (op.value == null) !== (op.descriptive == null))).max(100),
   }),

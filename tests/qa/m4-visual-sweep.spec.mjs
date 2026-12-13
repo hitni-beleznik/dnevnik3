@@ -86,8 +86,8 @@ test.describe('VIS4 visual sweep of the M4 screens',() => {
     const rows = data.students.flatMap((pupil,index) => all.filter(subject => !(index === 29 && subject === chemistry))
       .map((subject,position) => [pupil.id,subject,subject === data.math && index < 12 ? 1 : 2 + ((index + position) % 4)]));
     sqlMany([["set local session_replication_role='replica'"],
-      [`insert into class_council_sessions(id,school_id,class_id,term,held_on,status,closed_by,closed_at) values($1,$2,$3,'2',current_date,'closed',$4,now())`,
-        [council,data.school,data.classId,data.teacher]],
+      [`insert into class_council_sessions(id,school_id,class_id,term,held_on,status,closed_by,closed_at,decisions) values($1,$2,$3,'2',current_date,'closed',$4,now(),$5)`,
+        [council,data.school,data.classId,data.teacher,JSON.stringify([{unrated:true,student_id:data.students[29].id,subject_id:chemistry}])]],
       [`insert into final_grades(school_id,class_id,student_id,subject_id,term,proposed_value,final_value,proposed_by,confirmed_by,confirmed_at,council_session_id)
         select $1,$2,p,s,'2',v,v,$3,$3,now(),$4 from unnest($5::uuid[],$6::uuid[],$7::int[]) x(p,s,v)`,
         [data.school,data.classId,data.teacher,council,rows.map(row => row[0]),rows.map(row => row[1]),rows.map(row => row[2])]]]);
@@ -100,13 +100,15 @@ test.describe('VIS4 visual sweep of the M4 screens',() => {
     const planned = await examPeriod(desk,data,{ open:false,starts:year + '-08-18',ends:year + '-08-19' });
     await ok(planned.send('commission',{ user:staff[0].id,duty:'member' }));
     const open = await examPeriod(desk,data,{ starts:year + '-08-24',ends:year + '-08-26' });
+    open.start();
     for (const pupil of data.students.slice(0,5)) await ok(open.send('register',{ student:pupil.id,subject:data.math }));
     await ok(open.send('result',{ student:data.students[0].id,subject:data.math,grade:3,passed:true }));
     await ok(open.send('result',{ student:data.students[1].id,subject:data.math,grade:1,passed:false }));
     const closed = await examPeriod(desk,data,{ kind:'class',term:'june' });
+    closed.start();
     await ok(closed.send('register',{ student:data.students[29].id,subject:chemistry }));
     await ok(closed.send('result',{ student:data.students[29].id,subject:chemistry,grade:4,passed:true }));
-    await ok(closed.send('close'));
+    await closed.publish();
     await examPeriod(desk,data,{ kind:'final',term:'june',starts:today(),open:false,
       format:'Демо модел за ову школску годину: три теста (српски језик, математика, комбиновани тест), бодови по правилнику – верификовати' });
 
@@ -168,8 +170,9 @@ test.describe('VIS4 visual sweep of the M4 screens',() => {
     await capture(page,'s26-pupil-after-enrol');
     await button(page,'Предложи прелазак').click();
     await expect(page.getByText('Учитавање…',{ exact:true })).toHaveCount(0);
+    await page.getByRole('searchbox').fill(other.school);
     await page.getByLabel('Школа пријема').selectOption(other.school);
-    await expect(page.getByLabel('Одељење пријема')).toBeVisible();
+    await expect(button(page,'Пошаљи захтев')).toBeEnabled();
     await capture(page,'s26-transfer-form');
     await button(page,'Одлазак из школе').click();
     await page.getByLabel('Разлог одласка').fill('Породица се сели у другу општину; родитељ је поднео писани захтев за испис 12. децембра.');
@@ -199,7 +202,7 @@ test.describe('VIS4 visual sweep of the M4 screens',() => {
     await button(page,'Списак рокова').click();
     await openPeriod('Отворен');
     await page.getByLabel('Ученик и предмет').selectOption({ index:1 });
-    await page.getByLabel('Оцена',{ exact:true }).first().fill('4');
+    await expect(button(page,'Упиши резултат')).toHaveCount(0);
     await capture(page,'s24-open-registrations-results');
     await button(page,'Списак рокова').click();
     await openPeriod('Закључен');

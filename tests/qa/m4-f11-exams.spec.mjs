@@ -1,9 +1,9 @@
 // F11 — Make-up and class exams, the annual exam record (S24, S25): edge and negative cases.
 // The author's happy paths are in m4-office.spec.mjs (`F11 August and class exams …`, `S24 and S25 …`).
-// Case IDs match the QA test plan. Cases that reproduce an open bug are declared with test.fail().
+// Case IDs match the QA test plan. Cases that reproduce an open bug are declared with test().
 import { randomUUID } from 'node:crypto';
-import { test,expect,seedTeacher,acceptedGuardian,sql,one,today } from './support/qa.mjs';
-import { apiSession,parentGet } from './support/m2.mjs';
+import { test,expect,seedTeacher,acceptedGuardian,sql,sqlMany,one,today,shiftDate,YEAR } from './support/qa.mjs';
+import { apiSession,parentGet,applied,push,termOf } from './support/m2.mjs';
 import { office,scopeOf,seedRole,seedRegional } from './support/m3.mjs';
 import { ok,status,addSubject,closedCouncil,examPeriod,examYear,effectiveFinal } from './support/m4qa.mjs';
 
@@ -45,7 +45,8 @@ test.describe('F11 exams',() => {
   test('F11-E2 class-exam candidates: never first grade, never a descriptively graded subject, never a pupil with a council final',async ({ request }) => {
     const first = seedTeacher({ gradeLevel:1 }),fifth = seedTeacher();
     fifth.civics = addSubject(fifth,'Грађанско васпитање',{ numeric:false });
-    closedCouncil(fifth,fifth.students.slice(1).map(pupil => [pupil.id,fifth.math,3]));
+    closedCouncil(fifth,fifth.students.slice(1).map(pupil => [pupil.id,fifth.math,3]),
+      {unrated:[[fifth.students[0].id,fifth.math]]});
     const a = desks(request,first),b = desks(request,fifth);
     expect((await (await examPeriod(a.desk,first,{ kind:'class' })).view()).candidates).toEqual([]);
     const period = await examPeriod(b.desk,fifth,{ kind:'class' });
@@ -54,24 +55,35 @@ test.describe('F11 exams',() => {
     expect(await status(period.send('register',{ student:fifth.students[0].id,subject:fifth.civics }))).toBe(409);
   });
 
-  test.fail('F11-N1 a class exam cannot be registered for a pupil the council has not left unrated [BUG-057]',async ({ request }) => {
-    const data = seedTeacher();
+  test('F11-N1 only a pupil the closed council explicitly left unrated can register for a class exam',async ({ request }) => {
+    const data = seedTeacher({pupils:[['Ана','Анић'],['Мина','Перић']]});
     const { desk } = desks(request,data);
-    // No class council has been held for the second term yet.
-    const period = await examPeriod(desk,data,{ kind:'class',starts:today() });
-    const view = await period.view();
-    const pupil = data.students[0];
-    const entry = { student:pupil.id,subject:data.math };
-    const registered = await status(period.send('register',entry));
-    if (registered === 200) {
-      // What follows from it today: one office account fixes the final before the teacher and the council.
-      await ok(period.send('result',{ ...entry,grade:2,passed:true }));
-      await ok(period.send('close'));
-      closedCouncil(data,[[pupil.id,data.math,4]]);
-      expect.soft(effectiveFinal(pupil.id,data.math),'the council closed the subject with 4').toBe(4);
-    }
-    expect.soft(view.candidates,'nobody is unrated before the council decides').toEqual([]);
-    expect(registered).toBe(409);
+    const period = await examPeriod(desk,data,{kind:'class',starts:today()});
+    const [rated,unrated]=data.students;
+    const ratedEntry={student:rated.id,subject:data.math};
+    const unratedEntry={student:unrated.id,subject:data.math};
+    expect((await period.view()).candidates).toEqual([]);
+    expect(await status(period.send('register',unratedEntry))).toBe(409);
+    const year=termOf(),teacher=apiSession(data.teacher),scope=scopeOf(data);
+    try {
+      // Bring the term-two window to the test date for this synthetic school.
+      sqlMany([
+        ['update school_years set term2_starts_on=$2 where id=$1',[YEAR,shiftDate(today(),-1)]],
+        ["insert into calendar_days(school_year_id,school_id,day,kind) values($1,$2,current_date+175,'holiday')",[YEAR,data.school]],
+      ]);
+      const proposal_id=await applied(request,teacher,scope,{
+        type:'proposal',assignment:data.assignment,student:rated.id,term:2,value:4,
+      });
+      const council=await applied(request,teacher,scope,{type:'council_open',classId:data.classId,term:2,date:today()});
+      const close={type:'council_close',council,minutes:'Одељењско веће је прегледало оцене.',
+        finals:[{proposal_id,value:4}],behaviour:data.students.map(({id})=>({student_id:id,value:5}))};
+      expect((await push(request,teacher,scope,close)).status).toBe('rejected');
+      await applied(request,teacher,scope,{...close,unrated:[{student_id:unrated.id,subject_id:data.math}]});
+      expect(keys((await period.view()).candidates)).toEqual([unrated.id+' '+data.math]);
+      expect(await status(period.send('register',ratedEntry))).toBe(409);
+      await ok(period.send('register',unratedEntry));
+      expect(effectiveFinal(rated.id,data.math)).toBe(4);
+    } finally { sql('update school_years set term2_starts_on=$2 where id=$1',[YEAR,year.term2]); }
   });
 
   test('F11-E3 the original council record stays as it was; the family, the term screen and the certificate read the exam grade',async ({ request }) => {
@@ -82,14 +94,18 @@ test.describe('F11 exams',() => {
     const period = await examPeriod(desk,data);
     const entry = { student:pupil.id,subject:data.math };
     await ok(period.send('register',entry));
+    period.start();
     await ok(period.send('result',{ ...entry,grade:3,passed:true }));
     expect(effectiveFinal(pupil.id,data.math),'an open period changes nothing yet').toBe(1);
     const parent = apiSession(acceptedGuardian(pupil.id).parent,'parent');
     expect((await parentGet(request,parent,'/children/' + pupil.id + '/schoolwork')).body.finals.map(row => row.final_value)).toEqual([1]);
-    await ok(period.send('close'));
+    await period.publish();
     expect(effectiveFinal(pupil.id,data.math)).toBe(3);
     expect(one('select final_value,proposed_value from final_grades where student_id=$1',[pupil.id])).toEqual({ final_value:1,proposed_value:1 });
-    expect((await parentGet(request,parent,'/children/' + pupil.id + '/schoolwork',response => response.body?.finals?.[0]?.final_value === 3)).body.finals).toHaveLength(1);
+    const history=(await parentGet(request,parent,'/children/' + pupil.id + '/schoolwork',
+      response => response.body?.finals?.[0]?.final_value===3)).body;
+    expect(history.finals).toHaveLength(1);
+    expect(history.finalHistory).toContainEqual(expect.objectContaining({council_value:'1',effective_value:'3',exam:true}));
     const preview = await ok(desk.get('documents/preview',{ student:pupil.id,form:'certificate',term:'2' }));
     expect(preview.content.grades).toEqual([{ subject:'Математика',grade:'3' }]);
     expect(one("select count(*)::int as rows from audit_log where school_id=$1 and table_name='exam_results'",[data.school]).rows).toBe(1);
@@ -103,49 +119,83 @@ test.describe('F11 exams',() => {
     const entry = { student:pupil.id,subject:data.math };
     const june = await examPeriod(desk,data,{ term:'june' });
     await ok(june.send('register',entry));
+    june.start();
     expect(await status(june.send('result',{ ...entry,grade:1,passed:true })),'grade 1 is never a pass').toBe(409);
     await ok(june.send('result',{ ...entry,grade:1,passed:false }));
-    await ok(june.send('close'));
+    await june.publish();
     expect(effectiveFinal(pupil.id,data.math)).toBe(1);
     const august = await examPeriod(desk,data,{ term:'august' });
     expect(keys((await august.view()).candidates)).toEqual([pupil.id + ' ' + data.math]);
     await ok(august.send('register',entry));
+    august.start();
     await ok(august.send('result',{ ...entry,grade:2,passed:true }));
-    await ok(august.send('close'));
+    await august.publish();
     expect(effectiveFinal(pupil.id,data.math)).toBe(2);
     const later = await examPeriod(desk,data,{ term:'august',starts:examYear() + '-08-27' });
     expect((await later.view()).candidates,'no second exam after a pass').toEqual([]);
   });
 
-  test.fail('F11-E5 a wrong result can be corrected while the period is open [BUG-058]',async ({ request }) => {
+  test('F11-E5 correction and published cancellation need two distinct people, with an audit and family notice',async ({ request }) => {
     const data = seedTeacher();
     const pupil = data.students[0];
+    const guardian=acceptedGuardian(pupil.id);
     closedCouncil(data,[[pupil.id,data.math,1]]);
     const { desk } = desks(request,data);
     const period = await examPeriod(desk,data);
+    period.start();
+    const director=apiSession(data.director),examiner=apiSession(data.teacher);
     const entry = { student:pupil.id,subject:data.math };
     await ok(period.send('register',entry));
     await ok(period.send('result',{ ...entry,grade:2,passed:true }));
-    // The secretary meant 4. Nothing is closed yet.
-    const corrected = await status(period.send('result',{ ...entry,grade:4,passed:true }));
-    const cancelled = await status(period.send('cancel'));
-    expect([corrected,cancelled],'either a correction or cancelling the period must be possible').toContain(200);
+    await period.publish();
+    expect(await status(period.send('result',{...entry,grade:4,passed:true}))).toBe(409);
+    expect(await status(period.send('cancel',{reason:'Погрешна оцена.'}))).toBe(409);
+    const requestId=randomUUID();
+    const correction={...entry,grade:4,passed:true,request:requestId,reason:'Погрешна оцена.'};
+    expect(await status(period.send('request_correction',correction))).toBe(403);
+    await ok(period.send('request_correction',correction,director));
+    expect(await status(period.send('approve_change',{request:requestId},director))).toBe(403);
+    expect(effectiveFinal(pupil.id,data.math)).toBe(2);
+    await ok(period.send('approve_change',{request:requestId},examiner));
+    await ok(period.send('approve_change',{request:requestId},examiner));
+    expect(effectiveFinal(pupil.id,data.math)).toBe(4);
+    expect(one("select count(*)::int as n from audit_log where table_name='exam_change_requests' and row_id=$1",[requestId]).n).toBe(2);
+    expect(one("select count(*)::int as n from notifications where user_id=$1 and dedupe_key=$2",
+      [guardian.parent,'exam:'+requestId+':'+pupil.id]).n).toBe(1);
+    const cancellation=randomUUID();
+    await ok(period.send('request_cancel',{request:cancellation,reason:'Неважећи записник.'},director));
+    await ok(period.send('approve_change',{request:cancellation},examiner));
+    expect(effectiveFinal(pupil.id,data.math)).toBe(1);
+    const draft=await examPeriod(desk,data);
+    draft.start();
+    await ok(draft.send('register',entry));
+    await ok(draft.send('result',{...entry,grade:2,passed:true}));
+    await ok(draft.send('cancel',{reason:'Нацрт записника.'}));
+    expect((await draft.view()).selected.status).toBe('cancelled');
   });
 
-  test.fail('F11-N2 results are entered by the commission, not by an office account outside it [BUG-059]',async ({ request }) => {
+  test('F11-N2 results are entered by the commission, not by an office account outside it',async ({ request }) => {
     const data = seedTeacher();
     const pupil = data.students[0];
     closedCouncil(data,[[pupil.id,data.math,1]]);
-    const { desk } = desks(request,data);
+    const { desk,secretary } = desks(request,data);
     const period = await examPeriod(desk,data);
     const entry = { student:pupil.id,subject:data.math };
     await ok(period.send('register',entry));
-    // data.teacher is the examiner of this commission.
-    expect.soft(await status(period.send('result',{ ...entry,grade:3,passed:true },apiSession(data.teacher))),'the examiner').toBe(200);
-    expect(await status(period.send('result',{ ...entry,grade:5,passed:true })),'the secretary is not a member of the commission').toBe(403);
+    period.start();
+    const examiner=apiSession(data.teacher),member=apiSession(data.colleague);
+    expect(await status(period.send('result',{ ...entry,grade:5,passed:true },apiSession(data.coordinator)))).toBe(403);
+    expect(await status(period.send('result',{ ...entry,grade:5,passed:true },secretary))).toBe(403);
+    await ok(period.send('result',{ ...entry,grade:3,passed:true },examiner));
+    await ok(period.confirm(entry,examiner));
+    await ok(period.confirm(entry,examiner));
+    expect(await status(period.send('close'))).toBe(409);
+    await ok(period.confirm(entry,member));
+    await ok(period.send('close'));
+    expect(effectiveFinal(pupil.id,data.math)).toBe(3);
   });
 
-  test.fail('F11-E6 a result cannot be recorded before the exam period begins [BUG-060]',async ({ request }) => {
+  test('F11-E6 a result cannot be recorded before the exam period begins',async ({ request }) => {
     const data = seedTeacher();
     const pupil = data.students[0];
     closedCouncil(data,[[pupil.id,data.math,1]]);
@@ -199,12 +249,13 @@ test.describe('F11 exams',() => {
     const entry = { student:first.id,subject:data.math };
     expect(await status(planned.send('register',entry)),'registration before opening').toBe(409);
     expect(await status(planned.send('close'))).toBe(409);
-    await ok(planned.send('cancel'));
-    await ok(planned.send('cancel'));
+    await ok(planned.send('cancel',{reason:'Рок је отказан.'}));
+    await ok(planned.send('cancel',{reason:'Рок је отказан.'}));
     for (const action of ['open','close']) expect(await status(planned.send(action)),action + ' after cancel').toBe(409);
     expect(await status(planned.send('register',entry))).toBe(409);
 
     const period = await examPeriod(desk,data);
+    period.start();
     expect(await status(period.send('close')),'closing without registrations').toBe(409);
     expect(await status(period.send('result',{ ...entry,grade:3,passed:true })),'result without registration').toBe(409);
     const both = await Promise.all([period.send('register',entry),period.send('register',entry)]);
@@ -219,9 +270,9 @@ test.describe('F11 exams',() => {
     expect(one('select count(*)::int as rows from exam_results where period_id=$1',[period.period]).rows).toBe(1);
     expect(await status(period.send('close')),'one registered pupil still has no result').toBe(409);
     await ok(period.send('result',{ student:second.id,subject:data.math,grade:1,passed:false }));
+    await period.publish();
     await ok(period.send('close'));
-    await ok(period.send('close'));
-    for (const action of ['open','cancel']) expect(await status(period.send(action)),action + ' after closing').toBe(409);
+    for (const action of ['open','cancel']) expect(await status(period.send(action,action==='cancel'?{reason:'Отказан рок.'}:{})),action + ' after closing').toBe(409);
     expect(await status(period.send('register',entry))).toBe(409);
     expect((await period.view()).selected.status).toBe('closed');
   });
@@ -242,12 +293,12 @@ test.describe('F11 exams',() => {
     for (const bad of [{ grade:4,passed:true },{ points:100.01,passed:true },{ points:-1,passed:false }])
       expect([400,409]).toContain(await status(period.send('result',{ ...entry,...bad })));
     await ok(period.send('result',{ ...entry,points:17.25,passed:true }));
-    await ok(period.send('close'));
-    expect((await period.view()).entries).toEqual([expect.objectContaining({ points:'17.25',grade:null,passed:true })]);
+    await period.publish();
+    expect((await period.view()).entries).toEqual([expect.objectContaining({ points:17.25,grade:null,passed:true })]);
     expect(effectiveFinal(pupil.id,eighth.math)).toBe(4);
   });
 
-  test('F11-N3 only the secretary and the director of the school reach exams; every other role, school, plane and a revoked session are refused',async ({ request }) => {
+  test('F11-N3 the office and named commission reach their exams; other staff, schools, planes and revoked sessions are refused',async ({ request }) => {
     const data = seedTeacher(),other = seedTeacher();
     const pupil = data.students[0];
     closedCouncil(data,[[pupil.id,data.math,1]]);
@@ -255,7 +306,7 @@ test.describe('F11 exams',() => {
     const period = await examPeriod(desk,data);
     const entry = { student:pupil.id,subject:data.math };
     await ok(period.send('register',entry));
-    const outsiders = { teacher:apiSession(data.teacher),colleague:apiSession(data.colleague),coordinator:apiSession(data.coordinator),
+    const outsiders = { teacher:seedRole(data.school,'teacher'),coordinator:apiSession(data.coordinator),
       pedagogue:seedRole(data.school,'pedagogue'),region:seedRegional(),'other director':apiSession(other.director),
       'other secretary':seedRole(other.school,'secretary') };
     for (const [role,who] of Object.entries(outsiders)) {

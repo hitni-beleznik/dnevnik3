@@ -161,7 +161,7 @@ test.describe('F12 transfer between schools',() => {
     expect(one("select status from enrollments where student_id=$1",[later.id]).status).toBe('active');
   });
 
-  test.fail('F12-E6 the receiving school can be found among all schools of the country [BUG-062]',async ({ request },info) => {
+  test('F12-E6 the receiving school can be found among all schools of the country',async ({ request },info) => {
     test.skip(info.project.name !== 'desktop','adds 260 schools; once is enough');
     const t = pair(request);
     const mark = 'Аа пробна ' + randomUUID().slice(0,8);
@@ -169,9 +169,17 @@ test.describe('F12 transfer between schools',() => {
       sqlMany([["set local session_replication_role='replica'"],
         [`insert into schools(id,region_id,name,city) select gen_random_uuid(),$1,'ОШ „'||$2||' '||lpad(n::text,3,'0')||'”','Демо' from generate_series(1,260) n`,[REGION,mark]],
         [`insert into classes(id,school_id,school_year_id,grade_level,label,shift) select gen_random_uuid(),id,$1,5,'V-1','morning' from schools where name like $2`,[YEAR,'%' + mark + '%']]]);
-      const list = await ok(t.from.get('register/destinations'));
-      expect.soft(list.length,'the list is cut at 250 and has no search').toBeGreaterThan(250);
-      expect(list.map(row => row.school),'the school the family is moving to').toContain(t.destination.school);
+      const filter={search:mark};
+      const first=await ok(t.from.get('register/destinations',filter));
+      const second=await ok(t.from.get('register/destinations',{...filter,page:1}));
+      expect(first.schools).toHaveLength(25);
+      expect(first.more).toBe(true);
+      expect(new Set([...first.schools,...second.schools].map(row=>row.school)).size).toBe(50);
+      sql('update schools set city=$2,school_code=$3 where id=$1',[t.destination.school,'Краљево','D3-'+mark.slice(-8)]);
+      for (const search of [t.destination.school,'Kraljevo','D3-'+mark.slice(-8)]) {
+        const match=await ok(t.from.get('register/destinations',{search}));
+        expect(match.schools.map(row=>row.school)).toContain(t.destination.school);
+      }
     } finally {
       sqlMany([["set local session_replication_role='replica'"],
         ['delete from classes where school_id in (select id from schools where name like $1)',['%' + mark + '%']],
@@ -179,7 +187,23 @@ test.describe('F12 transfer between schools',() => {
     }
   });
 
-  test.fail('F12-E7 the photo follows the pupil or is removed; it is not left behind unreadable [BUG-063]',async ({ request }) => {
+  test('F12-E6b the receiving secretary assigns a class to a school-only transfer',async ({ request }) => {
+    const t=pair(request);
+    const pupil=t.source.students[0];
+    const command={student:pupil.id,destination:t.destination.school,date:today()};
+    const {id}=await ok(t.from.post('register/transfer',command));
+    expect(await ok(t.from.post('register/transfer',command))).toEqual({id});
+    expect((await ok(t.to.get('register'))).transfers.find(row=>row.id===id))
+      .toMatchObject({status:'pending',class_label:null});
+    expect(await status(t.decide(t.to,id,'accept'))).toBe(409);
+    expect(await status(t.to.post('register/transfer/decision',{transfer:id,action:'accept',class:t.source.classId}))).toBe(409);
+    const accept={transfer:id,action:'accept',class:t.destination.classId};
+    await ok(t.to.post('register/transfer/decision',accept));
+    await ok(t.to.post('register/transfer/decision',accept));
+    expect((await ok(t.to.get('register/pupil',{student:pupil.id}))).history[0].status).toBe('active');
+  });
+
+  test('F12-E7 the photo follows the pupil or is removed; it is not left behind unreadable',async ({ request }) => {
     const t = pair(request);
     const pupil = t.source.students[0];
     await ok(call(request,t.sender,'POST','/students/photo',{ student:pupil.id,image:png.toString('base64') }));
@@ -188,7 +212,14 @@ test.describe('F12 transfer between schools',() => {
     expect(await status(call(request,t.sender,'GET','/students/' + pupil.id + '/photo')),'the source school lost access').toBe(404);
     const kept = one('select count(*)::int as rows from app.pupil_photos where student_id=$1 and school_id=$2',[pupil.id,t.source.school]).rows;
     const readable = await status(call(request,t.receiver,'GET','/students/' + pupil.id + '/photo'));
-    expect(kept === 0 || readable === 200,'stored at the old school (' + kept + ' row), readable by the new one: HTTP ' + readable).toBe(true);
+    expect(kept).toBe(0);
+    expect(readable).toBe(200);
+    expect(await status(call(request,t.sender,'POST','/students/photo/remove',{student:pupil.id}))).toBe(403);
+    await ok(call(request,t.receiver,'POST','/students/photo/remove',{student:pupil.id}));
+    expect(await status(call(request,t.receiver,'GET','/students/' + pupil.id + '/photo'))).toBe(404);
+    const audit=sql("select payload from audit_log where table_name='pupil_photos' and row_id=$1",[pupil.id]);
+    expect(audit.length).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(audit)).not.toContain('"image"');
   });
 
   test('F12-E8 the receiving secretary decides on the screen: name while pending, no name after rejecting, both scripts, no axe findings',async ({ page,context,request }) => {
@@ -316,21 +347,24 @@ test.describe('S26 pupil register',() => {
     expect(await status(desk.get('documents/preview',{ student:pupil.id,form:'attestation',term:'1' })),'no certificate of enrolment for a pupil who left').toBe(409);
   });
 
-  test.fail('S26-N1 a pupil recorded as having left can be enrolled again, here or in another school [BUG-061]',async ({ request }) => {
+  test('S26-N1 a pupil recorded as having left can be enrolled again, here or in another school',async ({ request }) => {
     const a = seedTeacher(),b = seedTeacher();
     const here = office(request,seedRole(a.school,'secretary'),scopeOf(a)),there = office(request,seedRole(b.school,'secretary'),scopeOf(b));
     const person = { id:randomUUID(),class:a.classId,job:job(),first:'Марко',last:'Одлазић',date:shiftDate(today(),-5) };
     await ok(here.post('register/enrol',person));
     await ok(here.post('register/leave',{ student:person.id,date:shiftDate(today(),-1),status:'left',reason:'Пресељење.' }));
-    const ways = {
-      'new enrolment in the other school':await status(there.post('register/enrol',{ ...person,id:randomUUID(),class:b.classId,date:today() })),
-      'transfer to the other school':await status(here.post('register/transfer',{ student:person.id,class:b.classId,date:today() })),
-      'new enrolment in the same school':await status(here.post('register/enrol',{ ...person,id:randomUUID(),date:today() })),
-    };
-    expect(Object.values(ways),JSON.stringify(ways)).toContain(200);
+    const command={...person,id:randomUUID(),class:b.classId,date:today()};
+    expect(await ok(there.post('register/enrol',command))).toEqual({id:person.id});
+    expect(await ok(there.post('register/enrol',command))).toEqual({id:person.id});
+    const history=await ok(there.get('register/pupil',{student:person.id}));
+    expect(history.history.map(row=>row.status)).toEqual(['active','left']);
+    const second={...person,id:randomUUID(),job:job()};
+    await ok(here.post('register/enrol',second));
+    await ok(here.post('register/leave',{student:second.id,date:shiftDate(today(),-1),status:'left',reason:'Одлазак.'}));
+    expect(await ok(here.post('register/enrol',{...second,id:randomUUID(),date:today()}))).toEqual({id:second.id});
   });
 
-  test.fail('S26-N2 control characters and direction overrides are not stored in a pupil name [BUG-068]',async ({ request }) => {
+  test('S26-N2 control characters and direction overrides are not stored in a pupil name',async ({ request }) => {
     const data = seedTeacher();
     const desk = office(request,seedRole(data.school,'secretary'),scopeOf(data));
     const person = { id:randomUUID(),class:data.classId,job:job(),first:'Ана\u0007\nМарија',last:'Пре‮зиме',date:today() };
@@ -340,14 +374,14 @@ test.describe('S26 pupil register',() => {
       'HTTP ' + result + ', stored ' + JSON.stringify(stored)).toBe(true);
   });
 
-  test.fail('S26-N3 two pupils of one class cannot share a roll number [BUG-069]',async ({ request }) => {
+  test('S26-N3 two pupils of one class cannot share a roll number',async ({ request }) => {
     const data = seedTeacher();
     const desk = office(request,seedRole(data.school,'secretary'),scopeOf(data));
     // Roll number 1 belongs to the first seeded pupil of the class.
     expect(await status(desk.post('register/enrol',{ id:randomUUID(),class:data.classId,job:job(),first:'Друга',last:'Јединица',date:today(),roll:1 }))).toBe(409);
   });
 
-  test.fail('S26-E5 a refused enrolment says what is wrong: the JOB already exists [BUG-070]',async ({ page,context,request }) => {
+  test('S26-E5 a refused enrolment says what is wrong: the JOB already exists',async ({ page,context,guard }) => {
     const data = seedTeacher();
     const secretary = seedRole(data.school,'secretary');
     const taken = job();
@@ -360,6 +394,7 @@ test.describe('S26 pupil register',() => {
     await page.getByLabel('Презиме',{ exact:true }).fill('Дуплић');
     await page.getByLabel('ЈОБ',{ exact:true }).fill(taken);
     await page.getByLabel('Одељење',{ exact:true }).selectOption(data.classId);
+    guard.allow(/status of 409 .*\/api\/v1\/school-office\/register\/enrol$/);
     await button(page,'Сачувај упис').click();
     const notice = page.getByRole('status').filter({ hasText:/./ });
     await expect(notice.first()).toBeVisible();

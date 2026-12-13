@@ -19,7 +19,7 @@ export function Overview({ t,assignments,rosters,admin,office,onSelect,onStaffVi
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
-    {!assignments.length && <div className="panel">{t('Још немате одељења. Координатор школе вас додаје.')}</div>}
+    {!assignments.length && <div className="panel">{t(office?'Послови школе су у одељку Управа школе.':'Још немате одељења. Координатор школе вас додаје.')}</div>}
     <div className="actions">
       {office&&<button onClick={()=>onStaffView('office')}>{t('Управа школе')}</button>}
       {assignments.length>0&&<button onClick={()=>onStaffView('consultations')}>{t('Термини за разговор')}</button>}

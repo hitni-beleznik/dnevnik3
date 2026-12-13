@@ -97,7 +97,7 @@ async function applyPupils(client,scope,records,{rooms}) {
         row.action='unchanged';
         continue;
       }
-      if (pupils.some(pupil=>pupil.roll_no===input.roll)) bad('record_conflict');
+      if (pupils.some(pupil=>pupil.roll_no===input.roll)) bad('register_roll_taken');
       if (input.job && [...byClass.values()].some(list=>list.some(pupil=>pupil.job===input.job))) bad('record_conflict');
       const pupil={id:randomUUID(),class_id:room,roll_no:input.roll,first_name:input.first,last_name:input.last,
         job:input.job,birth_date:input.birth_date};

@@ -64,7 +64,7 @@ test.describe('CTX school context',() => {
     expect(one('select count(*)::int as rows from students where last_name in ($1,$2)',[lastB,lastC]).rows).toBe(2);
   });
 
-  test.fail('CTX-E2 the top bar names the school the office is working in [BUG-071]',async ({ page,context }) => {
+  test('CTX-E2 the top bar names the school the office is working in',async ({ page,context }) => {
     test.setTimeout(120000);
     // Teaches in school A, is the secretary of school B.
     const a = seedTeacher(),b = seedTeacher();
@@ -150,7 +150,7 @@ test.describe('CTX school context',() => {
 });
 
 test.describe('CTX school context on a phone',() => {
-  test.fail('CTX-E5 a long school name leaves the top bar usable on a phone: a compact bar, and the script toggle reachable while the switcher is open [BUG-072]',async ({ page,context },info) => {
+  test('CTX-E5 a long school name leaves the top bar usable on a phone: a compact bar, and the script toggle reachable while the switcher is open',async ({ page,context },info) => {
     test.skip(info.project.name !== 'mobile','phone layout');
     const data = seedTeacher();
     sql('update schools set name=$2 where id=$1',[data.school,'Основна школа „Проф. др Јован Јовановић Змај и браћа Рибникар” – издвојено одељење Доњи Милановац']);
@@ -165,6 +165,22 @@ test.describe('CTX school context on a phone',() => {
 });
 
 test.describe('KEY hardware key for an administrator',() => {
+  test('KEY-E1d a request expires after seven days and a new request can be approved',async ({request})=>{
+    const data=seedTeacher();
+    const secretary=seedRole(data.school,'secretary');
+    giveAddress(secretary.id);
+    const desk=office(request,apiSession(data.director),scopeOf(data));
+    const coordinator=apiSession(data.coordinator);
+    const start=()=>desk.post('hardware-requests',{user:secretary.id});
+    const {id}=await ok(start());
+    sql("update app.hardware_requests set requested_at=now()-interval '7 days' where id=$1",[id]);
+    expect(await ok(desk.get('hardware-requests'))).toEqual([]);
+    expect(await status(desk.post('hardware-requests/approve',{request:id},coordinator))).toBe(409);
+    const replacement=await ok(start());
+    expect(replacement.id).not.toBe(id);
+    await ok(desk.post('hardware-requests/approve',{request:replacement.id},coordinator));
+  });
+
   test('KEY-E1c one person holding two roles is never both sides of the approval',async ({ request }) => {
     const data = seedTeacher();
     const scope = scopeOf(data);

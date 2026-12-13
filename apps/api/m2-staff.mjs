@@ -101,14 +101,16 @@ export function m2StaffRoutes(app,prefix,{ security }) {
     const scope = await classScope(client,req.params.id);
     const args = [scope.id,req.query.term];
     const { rows:councils } = await client.query(`
-      select id,held_on,status,minutes from class_council_sessions
+      select id,held_on,status,minutes,
+        coalesce((select jsonb_agg(d) from jsonb_array_elements(decisions) d where d @> '{"unrated":true}'),'[]') as unrated
+      from class_council_sessions
       where class_id=$1 and term=$2 and decisions @> '[{"managed":true}]'`,args);
     const { rows:entries } = await client.query(`
       with proposals as (select * from final_grades where class_id=$1 and term=$2),
       exam_finals as (select * from app.exam_finals where class_id=$1 and term=$2)
       select coalesce(f.id,x.id) as id,coalesce(f.student_id,x.student_id) as student_id,
         coalesce(f.subject_id,x.subject_id) as subject_id,f.proposed_value,f.proposed_descriptive,
-        coalesce(x.final_value,f.final_value) as final_value,f.final_descriptive,
+        coalesce(x.final_value,f.final_value) as final_value,f.final_value as council_value,f.final_descriptive,
         f.proposed_by=app.current_user() as own,x.id is not null as exam
       from proposals f full join exam_finals x using(school_id,class_id,student_id,subject_id,term)`,args);
     const { rows:[window] } = await client.query(`
@@ -142,7 +144,7 @@ export function m2StaffRoutes(app,prefix,{ security }) {
       where e.class_id=$1 and e.student_id=any($2::uuid[]) and
         (a.group_id is null or exists(select from class_group_members g where g.group_id=a.group_id and g.student_id=e.student_id))`,
       [scope.id,pupils.map(pupil=>pupil.id)]);
-    return { council:councils[0],entries,pupils,subjects,expected,window,descriptive };
+    return { council:councils[0],entries,pupils,subjects,expected,window,descriptive,allowUnrated:scope.level!=='primary'||scope.grade_level>1 };
   });
 
   get('/discipline',noInput,async client => {

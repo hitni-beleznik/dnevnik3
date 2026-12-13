@@ -16,6 +16,12 @@ const titles = { setup:'Увоз школских података',staff:'Ре�
   register:'Матична књига',exams:'Испити',annual:'Завршни испит и матура',documents:'Јавне исправе',keys:'Безбедносни кључеви управе' };
 const errors = { csv_header:'Проверите ред са називима колона.',csv_format:'Проверите наводнике и зарезе у датотеци.',
   csv_limit:'У једној датотеци може бити највише 500 редова.',register_rule:'Проверите датуме и могуће преклапање записа.',
+  register_job_exists:'ЈОБ већ припада постојећем упису. Проверите ЈОБ и име ученика.',
+  register_job_transfer:'Ученик са овим ЈОБ-ом је уписан у другој школи. Потребан је захтев за прелазак.',
+  register_roll_taken:'Редни број је већ додељен у овом одељењу.',
+  transfer_source_entries:'У старој школи постоје уписи на дан преласка или касније.',
+  hardware_request_expired:'Захтев је истекао. Потребан је нови захтев.',
+  hardware_address_required:'Налог мора имати потврђену адресу е-поште.',
   import_queue_full:'Сачекајте да се заврши претходни увоз.',
   csv_encoding:'Изаберите кодирање датотеке.',import_unavailable:'Увоз није завршен. Покушајте поново.',
   timetable_empty:'Додајте бар један термин пре прве објаве.',
@@ -58,8 +64,8 @@ export function useOfficeAction(scope,reload) {
 const historicalViews=new Set(['register','exams','annual','documents']);
 const Annual=props=><Exams {...props} annual/>;
 const access = school => ({
-  register:school.secretary||school.coordinator||school.director,exams:school.secretary||school.director,
-  annual:school.secretary||school.director,documents:school.secretary||school.director,
+  register:school.secretary||school.coordinator||school.director,exams:school.secretary||school.director||school.commission,
+  annual:school.secretary||school.director||school.commission,documents:school.secretary||school.director,
   keys:school.region||school.coordinator,
   dashboard:school.director,setup:school.coordinator,staff:school.coordinator||school.director||school.secretary,
   groups:school.coordinator||school.director,calendar:school.coordinator||school.director,timetable:school.coordinator||school.director,
@@ -124,7 +130,7 @@ const csvKinds = {
 };
 const reportLabels = { proposed:'Предлог чека одобрење директора',calendar_term_locked:errors.calendar_term_locked,
   calendar_recorded_lessons:errors.calendar_recorded_lessons,create:'Нови запис',update:'Измена',renew:'Обнова позива',unchanged:'Већ уписано',invalid_input:'Неисправна вредност',
-  timetable_conflict:'Преклапање у распореду',register_rule:'Проверите ограничења записа',record_conflict:'Подаци се разликују од постојећег записа',
+  register_roll_taken:errors.register_roll_taken,timetable_conflict:'Преклапање у распореду',register_rule:'Проверите ограничења записа',record_conflict:'Подаци се разликују од постојећег записа',
   ambiguous_match:'Пронађено је више особа или записа',codebook_code:'Шифра није у шифарнику',class_unavailable:'Одељење није пронађено',
   group_unavailable:'Група није пронађена',student_unavailable:'Ученик није пронађен',teacher_unavailable:'Наставник није пронађен',
   assignment_unavailable:'Задужење није пронађено',subject_unavailable:'Предмет није пронађен' };

@@ -85,7 +85,7 @@ export function staffRoutes(app, prefix, { security }) {
     const { rows: [identity] } = await client.query(`
       select app.current_user() as user,
         exists(select from app.my_school_ids(array['director','coordinator']::member_role[])) as admin,
-        (app.has_regional_office() or exists(select from app.my_school_ids(
+        (app.has_regional_office() or exists(select from app.my_exam_schools()) or exists(select from app.my_school_ids(
           array['director','coordinator','pedagogue','secretary']::member_role[]))) as office`);
     const data = { assignments,rosters,...identity };
     const cursor = createHash('sha256').update(JSON.stringify(data)).digest('base64url');

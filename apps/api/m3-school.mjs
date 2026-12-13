@@ -49,9 +49,9 @@ export function schoolRoutes(app,prefix,{ security }) {
     const schools = await rows(client,`
       select s.id,s.name,s.level,app.has_role(s.id,'coordinator') as coordinator,
         app.has_role(s.id,'secretary') as secretary,app.has_role(s.id,'director') as director,
-        app.has_role(s.id,'pedagogue') as pedagogue,
+        app.has_role(s.id,'pedagogue') as pedagogue,s.id in (select app.my_exam_schools()) as commission,
         app.has_regional_office() and app.can_inspect_school(s.id) as region
-      from schools s where app.has_role(s.id,'coordinator','director','pedagogue','secretary')
+      from schools s where app.has_role(s.id,'coordinator','director','pedagogue','secretary') or s.id in (select app.my_exam_schools())
         or app.has_regional_office() and app.can_inspect_school(s.id) order by s.name,s.id`);
     const years=await rows(client,'select id,label,starts_on,ends_on,is_current from school_years order by starts_on desc');
     return { schools,years,year:years.find(year=>year.is_current) };

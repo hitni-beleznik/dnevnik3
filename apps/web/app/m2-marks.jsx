@@ -198,7 +198,7 @@ export function TermGrades({ t,entry,pupils,cache,revision,outbox,write,onBack }
     <section className="panel">
       <ul className="m2-list">{pupils.map(pupil=>{
         const proposal = proposals.get(pupil.id);
-        const closed = resource.data?.council?.status==='closed' || proposal?.exam;
+        const closed = resource.data?.council?.status==='closed';
         const upcoming = term==='2' && today()<entry.term2_starts_on;
         return <li key={pupil.id}>
           <strong>{t(name(pupil))}</strong>
@@ -249,6 +249,7 @@ function TermPicker({ t,term,setTerm }) {
 
 export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
   const [term,setTerm] = useState(()=>currentTerm(entry));
+  const [unrated,setUnrated] = useState({});
   const [busy,setBusy] = useState(false);
   const path = '/classes/'+entry.class_id+'/term?term='+term;
   const resource = useResource('staff',path,{ cacheKey:cache(path),revision });
@@ -258,7 +259,10 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
   const council = data?.council ?? (sessionOp ? { id:sessionOp.id,held_on:sessionOp.payload.date,status:'open' } : undefined);
   const closeQueued = outbox.some(op=>op.payload.type==='council_close' && op.payload.council===council?.id &&
     ['pending','applied'].includes(op.status));
-  const missing = data?.expected?.filter(expected=>!data.entries.some(row=>
+  const keyOf = row => row.student_id+':'+row.subject_id;
+  const marked = unrated[council?.id]??[];
+  const closedUnrated = council?.unrated??[];
+  const missing = data?.expected?.filter(expected=>!marked.includes(keyOf(expected)) && !data.entries.some(row=>
     row.student_id===expected.student_id && row.subject_id===expected.subject_id)) ?? [];
   const window = data?.window;
   const canClose = window?.can_close && today()>=window.opens_on && today()<=window.closes_on;
@@ -273,12 +277,13 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
       const mark = fields.get('final:'+proposal.id);
       return { proposal_id:proposal.id,...(proposal.proposed_value==null?{ descriptive:mark }:{ value:Number(mark) }) };
     });
+    const unrated = data.expected.filter(row=>marked.includes(keyOf(row)));
     const behaviour = data.pupils.map(pupil=>{
       const mark = fields.get('behaviour:'+pupil.id);
       return { student_id:pupil.id,...(descriptive?{ descriptive:mark }:{ value:Number(mark) }) };
     });
     setBusy(true);
-    try { await write({ type:'council_close',council:council.id,finals,behaviour,minutes:fields.get('minutes') }); }
+    try { await write({ type:'council_close',council:council.id,finals,unrated,behaviour,minutes:fields.get('minutes') }); }
     finally { setBusy(false); }
   }
   return <Screen t={t} title="Одељењско веће" context={entry.label} onBack={onBack}>
@@ -317,11 +322,22 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
             const proposal = data.entries.find(row=>row.student_id===pupil.id && row.subject_id===subject.id);
             const required = data.expected.some(row=>row.student_id===pupil.id && row.subject_id===subject.id);
             if (!proposal && !required) return null;
+            const key = keyOf({student_id:pupil.id,subject_id:subject.id});
+            const wasUnrated = closedUnrated.some(row=>keyOf(row)===key);
+            const isUnrated = marked.includes(key);
             const label = t('Закључна оцена')+' · '+t(name(pupil))+' · '+t(subject.name);
             return <div key={subject.id} className="council-subject stack">
               <strong>{t(subject.name)}</strong>
-              {!proposal ? <small>{t('Недостаје предложена оцена')}</small> :
-                proposal.exam || council?.status==='closed' ? <span>{proposal.final_value ?? t(proposal.final_descriptive??'—')}</span> : <>
+              {council?.status==='open'&&term==='2'&&required&&data.allowUnrated&&subject.graded_numerically&&
+                <label><input type="checkbox" checked={isUnrated} onChange={event=>{
+                  const checked=event.target.checked;
+                  setUnrated(prior=>({...prior,[council.id]:checked?[...marked,key]:marked.filter(value=>value!==key)}));
+                }}/>{t('Неоцењен')} · {t(name(pupil))} · {t(subject.name)}</label>}
+              {(isUnrated||wasUnrated)?<span>{t('Неоцењен')}
+                {proposal?.exam&&' · '+t('Оцена са испита')+' '+proposal.final_value}</span> :
+                !proposal ? <small>{t('Недостаје предложена оцена')}</small> :
+                council?.status==='closed' ? <span>{proposal.final_value ?? t(proposal.final_descriptive??'—')}
+                  {proposal.exam&&' · '+t('Одлука већа')+' '+proposal.council_value}</span> : <>
                   <small>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}</small>
                   {proposal.proposed_value == null ? <input aria-label={label} name={'final:'+proposal.id} required defaultValue={proposal.proposed_descriptive} maxLength={2000}/> :
                     <select aria-label={label} name={'final:'+proposal.id} defaultValue={proposal.proposed_value}>

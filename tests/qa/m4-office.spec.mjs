@@ -1,3 +1,4 @@
+import { closedCouncil,examPeriod } from './support/m4qa.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync,writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -140,43 +141,36 @@ test('S26 secretary creates and searches a JOB enrolment from the office and rec
   await capture(page,info,'s26-transfers');
 });
 
-test('F11 August and class exams replace effective finals, with scoped lifecycle and annual records',async ({request})=>{
+test('F11 August and class exams provide effective finals alongside the council outcome',async ({request})=>{
   const data=seedTeacher();
-  closedFinal(data);
+  closedCouncil(data,[[data.students[0].id,data.math,1]],{unrated:[[data.students[1].id,data.math]]});
   const secretary=seedRole(data.school,'secretary');
   const desk=office(request,secretary,scopeOf(data));
-  const year=one('select extract(year from term2_starts_on)::int as year from school_years where id=$1',[YEAR]).year;
   expect((await desk.get('exams',{},apiSession(data.teacher))).status).toBe(403);
   expect((await desk.get('exams',{},apiSession(seedTeacher().director))).status).toBe(403);
-  expect((await desk.post('exams',{period:randomUUID(),action:'create',kind:'makeup',term:'august',
-    starts:year+'-06-15',ends:year+'-06-15'})).status).toBe(409);
 
-  for (const [kind,pupil,grade] of [['makeup',data.students[0],4],['class',data.students[1],3]]) {
-    const period=randomUUID();
-    const create={period,action:'create',kind,term:'august',starts:year+'-08-20',ends:year+'-08-21'};
-    await ok(desk.post('exams',create));
-    await ok(desk.post('exams',create));
-    const send=(action,input={})=>desk.post('exams',{period,action,...input});
-    expect((await send('open')).status).toBe(409);
-    for (const [user,duty] of [[data.director,'chair'],[data.teacher,'examiner'],[data.colleague,'member']])
-      await ok(send('commission',{user,duty}));
-    await ok(send('open'));
+  for (const [kind,pupil,grade,council_value] of [
+    ['makeup',data.students[0],4,'1'],['class',data.students[1],3,'Неоцењен'],
+  ]) {
+    const period=await examPeriod(desk,data,{kind});
+    period.start();
     const entry={student:pupil.id,subject:data.math};
-    expect((await send('register',{...entry,subject:data.serbian})).status).toBe(409);
-    await ok(send('register',entry));
-    await ok(send('register',entry));
-    expect((await send('close')).status).toBe(409);
-    expect((await send('result',{...entry,grade:6,passed:true})).status).toBe(400);
-    expect((await send('result',{...entry,grade,passed:false})).status).toBe(409);
+    expect((await period.send('register',{...entry,subject:data.serbian})).status).toBe(409);
+    await ok(period.send('register',entry));
+    await ok(period.send('register',entry));
+    expect((await period.send('close')).status).toBe(409);
     const result={...entry,grade,passed:true};
-    await ok(send('result',result));
-    await ok(send('close'));
-    await ok(send('result',result));
-    expect((await send('result',{...result,grade:5})).status).toBe(409);
-    expect((await ok(desk.get('exams',{period}))).entries).toContainEqual(expect.objectContaining({grade,passed:true}));
+    await ok(period.send('result',result));
+    await period.publish();
+    await ok(period.send('result',result));
+    expect((await period.send('result',{...result,grade:5})).status).toBe(409);
+    expect((await period.view()).entries).toContainEqual(expect.objectContaining({grade,passed:true}));
     const parent=apiSession(acceptedGuardian(pupil.id).parent,'parent');
-    expect((await parentGet(request,parent,'/children/'+pupil.id+'/schoolwork',
-      response=>response.body?.finals?.some(row=>row.final_value===grade))).body.finals[0].final_value).toBe(grade);
+    const {body}=await parentGet(request,parent,'/children/'+pupil.id+'/schoolwork',
+      response=>response.body?.finals?.some(row=>row.final_value===grade));
+    expect(body.finalHistory).toContainEqual(expect.objectContaining({council_value,effective_value:String(grade)}));
+    const register=await ok(desk.get('register/pupil',{student:pupil.id}));
+    expect(register.finals).toContainEqual(expect.objectContaining({council_value,effective_value:String(grade)}));
   }
   const term=await ok(call(request,apiSession(data.teacher),'GET','/classes/'+data.classId+'/term?term=2'));
   expect(term.entries).toEqual(expect.arrayContaining([
@@ -240,17 +234,23 @@ test('F13 PDF snapshots, duplicate serials, cancellation, and document leak chec
   for (const form of ['report_card','attestation','diploma']) {
     await page.getByLabel('Ученик',{exact:true}).selectOption(student);
     await page.getByLabel('Врста документа').selectOption(form);
+    if (form==='report_card') await page.getByLabel('Полугодиште',{exact:true}).selectOption('2');
     await button(page,'Прикажи нацрт').click();
     await expect(page.getByRole('article',{name:'Преглед документа'})).toBeVisible();
     await capture(page,info,'s27-'+form+'-preview');
     const command={...input,form,id:randomUUID(),script:form==='report_card'?'latn':'cyrl'};
+    if (form==='diploma') {
+      await expect(button(page,'Издај документ')).toHaveCount(0);
+      expect((await desk.post('documents/issue',command)).status).toBe(409);
+      continue;
+    }
     const {id}=await ok(desk.post('documents/issue',command));
     expect(await ok(desk.post('documents/issue',command))).toEqual({id});
-    expect((await desk.post('documents/issue',{...command,id:randomUUID()})).status).toBe(409);
+    expect((await desk.post('documents/issue',{...command,id:randomUUID()})).status).toBe(form==='attestation'?200:409);
     files.push([form,id]);
     serials.push((await ok(desk.get('documents'))).documents.find(row=>row.id===id).serial_no);
   }
-  expect(new Set(serials).size).toBe(4);
+  expect(serials.map(Number)).toEqual([1,1,1]);
   const download=async (file,id)=>{
     let response;
     const url=origin+getUrl('documents/pdf',scope,{id});
@@ -280,10 +280,10 @@ test('F13 PDF snapshots, duplicate serials, cancellation, and document leak chec
   await download('certificate-cancelled',initial.id);
   const log=(await ok(desk.get('documents'))).documents;
   expect(log.find(row=>row.id===initial.id)).toMatchObject({status:'cancelled',cancel_reason:cancellation.reason,ready:true});
-  expect(log.find(row=>row.id===duplicate.id).status).toBe('issued');
+  expect(log.find(row=>row.id===duplicate.id).status).toBe('cancelled');
   await download('certificate-duplicate',duplicate.id);
   await button(page,'Освежи дневник').click();
-  await expect(page.getByText('Грешка у евиденцији.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Грешка у евиденцији.',{exact:true})).toHaveCount(2);
   await capture(page,info,'s27-cancelled-and-duplicate');
 });
 
@@ -363,7 +363,7 @@ test('M4 guardian switches children across schools and sees the assigned teacher
   await capture(page,info,'parent-subject-notes');
 });
 
-test('S24 and S25 secretary records an exam from the office with the procedure stepper',async ({page,context,request},info)=>{
+test('S24 and S25 the secretary registers and the commission publishes an exam from the office',async ({page,context,request},info)=>{
   test.setTimeout(180000);
   const data=seedTeacher({pupils:[['Ангелина','Зорјанић']]});
   closedFinal(data);
@@ -393,10 +393,33 @@ test('S24 and S25 secretary records an exam from the office with the procedure s
   await page.getByLabel('Ученик и предмет').selectOption(data.students[0].id+' '+data.math);
   await button(page,'Пријави ученика').click();
   await expect(page.locator('[aria-current="step"]')).toContainText('Резултати');
-  await page.getByLabel('Оцена',{exact:true}).fill('4');
-  await capture(page,info,'s24-results');
-  await button(page,'Упиши резултат').click();
-  await button(page,'Закључи записник').click();
+  await expect(button(page,'Упиши резултат')).toHaveCount(0);
+  const scope=scopeOf(data);
+  const desk=office(request,secretary,scope);
+  const period=(await ok(desk.get('exams'))).periods[0].id;
+  sql('update exam_periods set starts_on=current_date where id=$1',[period]);
+  const examiner=apiSession(data.teacher),member=apiSession(data.colleague),director=apiSession(data.director);
+  const post=(action,who,extra={})=>desk.post('exams',{period,action,...extra},who);
+  const entry={student:data.students[0].id,subject:data.math};
+  const examinerContext=await context.browser().newContext();
+  try {
+    const input=await examinerContext.newPage();
+    await authenticator(examinerContext,input);
+    await staffSignIn(input,data.setup);
+    await enter(input,'Управа школе');
+    await enter(input,'Испити');
+    await button(input,'Поправни испит').click();
+    await input.getByLabel('Оцена',{exact:true}).fill('4');
+    await capture(input,info,'s24-results');
+    await button(input,'Упиши резултат').click();
+    await button(input,'Потврди резултат').click();
+    await expect(input.getByText(/1 \/ 2/)).toBeVisible();
+  } finally { await examinerContext.close(); }
+  const {entries:[row]}=await ok(desk.get('exams',{period},examiner));
+  await ok(post('confirm',member,{...entry,version:row.version}));
+  await ok(post('close',director));
+  await button(page,'Списак рокова').click();
+  await button(page,'Поправни испит').click();
   await expect(page.getByText('4 · Положио')).toBeVisible();
   await expect(page.getByText(/· Закључен/)).toBeVisible();
   await capture(page,info,'s24-closed');

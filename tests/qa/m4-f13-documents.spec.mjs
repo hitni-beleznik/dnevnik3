@@ -2,7 +2,7 @@
 // cancellation by the director, PDF from the worker, and who can reach a document.
 // The author's happy path is in m4-office.spec.mjs (`F13 PDF snapshots …`).
 import { randomUUID } from 'node:crypto';
-import { test,expect,seedTeacher,acceptedGuardian,sql,sqlMany,one,origin } from './support/qa.mjs';
+import { test,expect,seedTeacher,acceptedGuardian,sql,sqlMany,one,origin,compose } from './support/qa.mjs';
 import { apiSession,call,parentGet } from './support/m2.mjs';
 import { office,scopeOf,seedRole,seedRegional } from './support/m3.mjs';
 import { ok,status,job,addSubject,closedCouncil,pdfOf,savePdf,pages } from './support/m4qa.mjs';
@@ -75,9 +75,12 @@ test.describe('F13 public documents',() => {
     expect(race.map(response => response.status),'the original exists; a second one is refused').toEqual(race.map(() => 409));
     const log = await s.log();
     expect(log).toHaveLength(30);
-    expect(new Set(log.map(row => row.serial_no)).size).toBe(30);
-    expect(one(`select count(*)::int as rows from (select form_type,school_year_id,serial_no from document_serials
-      group by 1,2,3 having count(*)>1) twice`).rows,'no number twice within a form and a year, in any school').toBe(0);
+    for (const form of ['certificate','report_card','attestation']) {
+      expect(log.filter(row=>row.form_type===form).map(row=>Number(row.serial_no)).sort((a,b)=>a-b))
+        .toEqual(Array.from({length:10},(_,i)=>i+1));
+    }
+    expect(one(`select count(*)::int as rows from (select school_id,form_type,school_year_id,serial_no from document_serials
+      group by 1,2,3,4 having count(*)>1) twice`).rows,'no number twice within a school, form and year').toBe(0);
     // A command id cannot be reused for another pupil or form.
     expect(await status(s.issue({ student:data.students[1].id,form:'certificate',id:commands[0].id }))).toBe(409);
     for (const [who,code] of [[s.director,403],[apiSession(data.coordinator),403],[apiSession(data.teacher),403]])
@@ -141,7 +144,7 @@ test.describe('F13 public documents',() => {
     expect(await status(s.issue({ student:second.id,duplicate:foreign.id })),'of a cancelled document').toBe(409);
   });
 
-  test.fail('F13-E5 cancelling an original does not leave its duplicates valid [BUG-066]',async ({ request }) => {
+  test('F13-E5 cancelling an original does not leave its duplicates valid',async ({ request }) => {
     const s = school(request);
     const pupil = s.data.students[0];
     closedCouncil(s.data,[[pupil.id,s.data.math,4]]);
@@ -152,11 +155,83 @@ test.describe('F13 public documents',() => {
     expect(log.find(row => row.id === duplicate.id).status,'the duplicate carries the same wrong content').toBe('cancelled');
   });
 
-  test.fail('F13-N3 a diploma is not issued to a pupil who has not finished the school [BUG-067]',async ({ request }) => {
+  test('F13-N3 a diploma is not issued to a pupil who has not finished the school',async ({ request }) => {
     const s = school(request,{ gradeLevel:1 });
     sql("update schools set level='secondary' where id=$1",[s.data.school]);
     // First year of a secondary school, no closed term, no finals.
     expect(await status(s.issue({ student:s.data.students[0].id,form:'diploma' }))).toBe(409);
+    expect(await ok(s.desk.get('documents/preview',{student:s.data.students[0].id,form:'diploma'})))
+      .toMatchObject({content:{form:'diploma',term:null}});
+    expect(await s.log()).toEqual([]);
+  });
+
+  test('F13-E7 one classroom batch issues separate attestations and safely replays',async ({request})=>{
+    const s=school(request,{pupils:[['Ана','Анић'],['Мина','Перић']]});
+    const input={id:randomUUID(),class:s.data.classId,form:'attestation',script:'cyrl'};
+    const issue=who=>s.desk.post('documents/issue/class',input,who);
+    expect(await status(issue(s.director))).toBe(403);
+    expect(await ok(issue())).toEqual({issued:2});
+    expect(await ok(issue())).toEqual({issued:2});
+    const documents=await s.log();
+    expect(documents.map(row=>Number(row.serial_no)).sort()).toEqual([1,2]);
+    expect(documents.every(row=>row.form_type==='attestation'&&row.term===null)).toBe(true);
+    const id=documents[0].id;
+    sql("update app.document_artifacts set pdf=null,render_attempts=3 where id=$1",[id]);
+    const retry=who=>s.desk.post('documents/retry',{id},who);
+    expect(await status(retry(apiSession(s.data.coordinator)))).toBe(403);
+    await ok(retry());
+    expect((await pdfOf(request,s.secretary,s.scope,id)).bytes.subarray(0,5).toString()).toBe('%PDF-');
+  });
+
+  test('F13-M1 a demo PDF has a tiled watermark even with the legacy runtime flag at zero',async ({ request }) => {
+    const s=school(request);
+    const pupil=s.data.students[0];
+    closedCouncil(s.data,[[pupil.id,s.data.math,4]]);
+    for (const service of ['api-staff','worker'])
+      expect(compose('exec','-T',service,'node','-p','process.env.D3_DEMO_DOCUMENTS').trim()).toBe('0');
+    const {id}=await ok(s.issue({student:pupil.id}));
+    const {bytes}=await pdfOf(request,s.secretary,s.scope,id);
+    const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const task=getDocument({data:new Uint8Array(bytes),useSystemFonts:false,isEvalSupported:false});
+    try {
+      const first=await (await task.promise).getPage(1);
+      const {items}=await first.getTextContent();
+      const tiles=items.filter(item=>item.str==='ДЕМО'&&Math.abs(item.transform[1])>1);
+      expect(tiles.length).toBeGreaterThan(15);
+      expect(Math.max(...tiles.map(item=>item.transform[5]))).toBeGreaterThan(700);
+      expect(Math.min(...tiles.map(item=>item.transform[5]))).toBeLessThan(160);
+      expect(items.map(item=>item.str).join(' ').replace(/\s+/g,' ')).toContain(pupil.first_name+' '+pupil.last_name);
+      const serial=String((await s.log())[0].serial_no);
+      for (const value of [pupil.first_name,serial]) {
+        const fields=items.filter(item=>item.str===value);
+        expect(fields.some(field=>tiles.some(tile=>Math.abs(tile.transform[5]-field.transform[5])<15&&
+          Math.abs(tile.transform[4]-field.transform[4])<40)),value+' overlaps a diagonal watermark').toBe(true);
+      }
+    } finally { await task.destroy(); }
+  });
+
+  test('F13-M2 the renderer has the Chromium sandbox and only the internal render network',async () => {
+    const container=compose('ps','-q','renderer').trim();
+    expect(container).toBeTruthy();
+    const flags=JSON.parse(compose('exec','-T','renderer','node','--input-type=module','-e',String.raw`
+      import { readdir, readFile } from 'node:fs/promises';
+      const response=await fetch('http://127.0.0.1:8080/render',{method:'POST',
+        headers:{'content-type':'text/html; charset=utf-8'},body:'<!doctype html><h1>Проба</h1>'});
+      if(!response.ok) process.exit(1);
+      const processes=[];
+      for(const path of (await readdir('/proc')).filter(value=>/^\d+$/.test(value))) {
+        const args=(await readFile('/proc/'+path+'/cmdline','utf8').catch(()=>'' )).split('\x00');
+        if(args[0]==='/usr/lib/chromium/chromium') processes.push(args);
+      }
+      console.log(JSON.stringify({processes,env:Object.keys(process.env),
+        status:await readFile('/proc/self/status','utf8'),route:await readFile('/proc/net/route','utf8')}));
+    `));
+    expect(flags.processes.length).toBeGreaterThan(0);
+    expect(flags.processes.flat()).not.toContain('--no-sandbox');
+    expect(flags.env.join(' ')).not.toMatch(/_DB|SMTP|MAIL_LINK_KEY|REDIS_URL/);
+    expect(flags.status).toMatch(/NoNewPrivs:\s+1/);
+    expect(flags.status).toMatch(/Seccomp:\s+2/);
+    expect(flags.route).not.toMatch(/\s00000000\s+\S+\s+0003/);
   });
 
   test('F13-N1 who reaches a document: the secretary and the director of the school; nobody else, in no other school, on no other plane, with no dead session',async ({ request }) => {

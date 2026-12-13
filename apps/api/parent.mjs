@@ -78,7 +78,8 @@ export function parentRoutes(app, prefix, { security }) {
     const { rows:timetable } = await client.query('select * from parent_timetable where student_id=$1 order by weekday,period_no',args);
     const { rows:revising } = await client.query('select term from parent_revising_terms where student_id=$1 order by term',args);
     const { rows:consultations } = await client.query('select * from parent_consultations where student_id=$1 order by last_name,first_name',args);
-    return { work,finals,behaviour,timetable,consultations,revising:revising.map(row=>row.term) };
+    const {rows:finalHistory}=await client.query('select * from app.pupil_final_history($1,null) where exam or council_value=$2',[...args,'Неоцењен']);
+    return { work,finals,finalHistory,behaviour,timetable,consultations,revising:revising.map(row=>row.term) };
   });
   read('/children/:id/justifications',params(['id']),async (client,request) => (await client.query(`
     select j.absence_id,j.status from parent_justification_requests j join parent_absences a

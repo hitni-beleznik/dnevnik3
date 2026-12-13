@@ -84,8 +84,10 @@ export default function Register() {
   const [classChoice,setClassChoice]=useState('');
   const [subjectChoice,setSubject]=useState('');
   const assignments=snapshot?.assignments??[];
-  const schools=[...new Map([...assignments.map(entry=>[entry.school,{id:entry.school,name:entry.school_name}]),
+  const inOffice=view==='office'||view.startsWith('office-');
+  const allSchools=[...new Map([...assignments.map(entry=>[entry.school,{id:entry.school,name:entry.school_name}]),
     ...(officeResource.data?.schools??[]).map(row=>[row.id,row])]).values()];
+  const schools=inOffice?(officeResource.data?.schools??[]):allSchools;
   const years=officeResource.data?.years??[...new Map(assignments.map(entry=>[entry.year,{id:entry.year,label:entry.year_label}])).values()];
   const selectedSchool=schools.find(row=>row.id===schoolChoice)?.id??schools[0]?.id;
   const selectedYear=years.find(row=>row.id===yearChoice)?.id??officeResource.data?.year?.id??years[0]?.id;

@@ -2,29 +2,9 @@
 set -euo pipefail
 function sql() { psql -X -v ON_ERROR_STOP=1 -U postgres "$@"; }
 sql -f /project/packages/db/migrations/0001/schema.sql
-sql -f /project/packages/db/migrations/0002.sql
-sql -f /project/packages/db/migrations/0003.sql
-sql -f /project/packages/db/migrations/0004.sql
-sql -f /project/packages/db/migrations/0005.sql
-sql -f /project/packages/db/migrations/0006.sql
-sql -f /project/packages/db/migrations/0007.sql
-sql -f /project/packages/db/migrations/0008.sql
-sql -f /project/packages/db/migrations/0009.sql
-sql -f /project/packages/db/migrations/0010.sql
-sql -f /project/packages/db/migrations/0011.sql
-sql -f /project/packages/db/migrations/0012.sql
-sql -f /project/packages/db/migrations/0013.sql
-sql -f /project/packages/db/migrations/0014.sql
-sql -f /project/packages/db/migrations/0015.sql
-sql -f /project/packages/db/migrations/0016.sql
-sql -f /project/packages/db/migrations/0017.sql
-sql -f /project/packages/db/migrations/0018.sql
-sql -f /project/packages/db/migrations/0019.sql
-sql -f /project/packages/db/migrations/0020.sql
-sql -f /project/packages/db/migrations/0021.sql
-sql -f /project/packages/db/migrations/0022.sql
-sql -f /project/packages/db/migrations/0023.sql
-sql -f /project/packages/db/migrations/0024.sql
+for migration in /project/packages/db/migrations/[0-9][0-9][0-9][0-9].sql; do
+  sql -f "$migration"
+done
 sql -f /project/seed/demo.sql
 sql <<'SQL'
 alter role api_staff password 'demo-staff';

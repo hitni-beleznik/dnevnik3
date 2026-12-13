@@ -80,3 +80,24 @@ Under „Управљање полугодиштима”, the director requests
 | Behaviour grading in primary grades 2–5 | Numeric, with descriptive behaviour in grade 1 | Verify the grading modes for grades 2–5 against the full rulebook text. |
 
 The admin view marks both settings „верификовати по правилнику”. To publish verified settings, add an `assessment_rules` version in `codebook_versions` with `entries.count_short_checks` (boolean) and `entries.descriptive_primary_behaviour_grades` (list of grade levels). The register uses the latest published version.
+
+## PDF renderer
+
+The worker fills an escaped HTML template, embeds the fonts and sends the HTML to the renderer
+over the internal `render` network. Only these two services join that network. The renderer
+returns PDF bytes and stores no application data. It has no published port, database or SMTP
+credentials, application secrets or external network route. The document may contain names,
+identifiers and grades, so neither service logs request bodies, HTML or rendered data.
+
+Treat pupil and school text as untrusted. Escaping, a restrictive CSP, JavaScript disabled,
+an offline browser context and blocked requests constrain the HTML. A Chromium layout or font
+vulnerability could still reach native code. The renderer runs as an unprivileged user with
+Chromium's namespace sandbox enabled, a seccomp profile based on Playwright 1.58.2, all Docker capabilities
+dropped and no new privileges. It uses a read-only root with bounded temporary storage and
+resource limits. It needs a Linux host that permits unprivileged user namespaces for the
+container. The profile also permits `chroot` for Chromium's namespaced zygote.
+Rendering fails if Chromium cannot start with its sandbox. [Playwright Docker sandbox guidance](https://playwright.dev/docs/docker#crawling-and-scraping)
+
+Compose builds demo images by default. To build a production image use `D3_BUILD=production`
+at build time. The image contains the watermark decision, so changing a running container's
+environment cannot change it.

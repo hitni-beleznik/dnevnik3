@@ -21,6 +21,7 @@ function DocumentPreview({t,preview}) {
       <dt>{t('Датум уписа')}</dt><dd>{displayDate(content.enrolledOn)}</dd>
     </dl>
     {content.grades&&<Table t={t} headers={['Предмет','Закључна оцена']} rows={content.grades.map(row=>[row.subject,row.grade])}/>}
+    {content.pendingGrades&&<p className="notice">{t('Ученик има недовољну оцену, неоцењен предмет или испит који још траје. Проверите пре издавања.')}</p>}
     {content.form==='diploma'&&<p>{t('Диплома је преглед основних података. Правила издавања: верификовати.')}</p>}
     <p className="muted">{t('Садржај за службени образац')}</p>
   </article>;
@@ -29,8 +30,11 @@ function DocumentPreview({t,preview}) {
 export function Documents({t,scope,school,latin}) {
   const [search,setSearch]=useState('');
   const [selection,setSelection]=useState(null);
+  const [form,setForm]=useState('');
   const [confirm,setConfirm]=useState(null);
   const [cancel,setCancel]=useState(null);
+  const [batch,setBatch]=useState(null);
+  const [batchForm,setBatchForm]=useState('');
   const resource=useResource('staff',officeUrl('documents',scope,{search}));
   const preview=useResource('staff',selection?officeUrl('documents/preview',scope,selection):null);
   const action=useOfficeAction(scope,resource.reload);
@@ -41,23 +45,46 @@ export function Documents({t,scope,school,latin}) {
     <ResourceStatus t={t} resource={resource}/>
     {resource.data&&<section className="panel stack">
       <h2>{t('Припрема документа')}</h2>
-      <form className="actions" onSubmit={submit(({filter})=>setSearch(filter.trim()))}>
+      <form className="actions" onSubmit={submit(({filter})=>{action.setStatus('');setSearch(filter.trim());})}>
         <label>{t('Име, одељење или ЈОБ')}<input name="filter" type="search" maxLength={120}/></label>
         <button>{t('Претражи')}</button>
       </form>
-      <form className="m4-fields" onSubmit={submit(input=>{setSelection(input);setConfirm(null);preview.reload();})}>
+      <form className="m4-fields" onSubmit={submit(input=>{action.setStatus('');setSelection(input);setConfirm(null);preview.reload();})}>
         <Select t={t} name="student" label="Ученик" items={resource.data.pupils.map(row=>[row.id,name(row)+' · '+row.class_label])} wrap/>
-        <Select t={t} name="form" label="Врста документа" items={Object.entries(forms).filter(([id])=>id!=='diploma'||school.level!=='primary')}/>
-        <Select t={t} name="term" label="Полугодиште" items={[[ '1','Прво полугодиште'],['2','Друго полугодиште']]}/>
+        <Select t={t} name="form" label="Врста документа" value={form} onChange={event=>setForm(event.target.value)} items={Object.entries(forms).filter(([id])=>id!=='diploma'||school.level!=='primary')}/>
+        {(!form||['report_card','certificate'].includes(form))&&
+          <Select t={t} name="term" label="Полугодиште" items={[[ '1','Прво полугодиште'],['2','Друго полугодиште']]}/>}
         <button className="primary">{t('Прикажи нацрт')}</button>
       </form>
+    </section>}
+    {school.secretary&&resource.data?.classes?.length>0&&<section className="panel stack">
+      <h2>{t('Исправе за цело одељење')}</h2>
+      <form className="m4-fields" onSubmit={submit(input=>{action.setStatus('');setBatch({...input,id:crypto.randomUUID()});})}>
+        <Select t={t} name="class" label="Одељење за исправе" items={resource.data.classes.map(row=>[row.id,row.label])} wrap/>
+        <Select t={t} name="form" label="Врста исправе за одељење" value={batchForm}
+          onChange={event=>setBatchForm(event.target.value)} items={Object.entries(forms).filter(([id])=>id!=='diploma')}/>
+        {batchForm&&batchForm!=='attestation'&&<Select t={t} name="term" label="Полугодиште за одељење"
+          items={batchForm==='certificate'?[['2','Друго полугодиште']]:[['1','Прво полугодиште'],['2','Друго полугодиште']]}/>}
+        <button>{t('Припреми издавање')}</button>
+      </form>
+      {batch&&<div className="actions">
+        <p>{t(forms[batch.form])} · {t('Издаје се посебна исправа за сваког ученика коме је потребна.')}</p>
+        <button className="primary" disabled={action.busy} onClick={async ()=>{
+          const result=await action.send('documents/issue/class',{...batch,script:latin?'latn':'cyrl'});
+          if (result) {
+            action.setStatus('Издате исправе · '+result.issued);
+            setBatch(null);
+          }
+        }}>{t('Издај исправе')}</button>
+        <button disabled={action.busy} onClick={()=>setBatch(null)}>{t('Одустани')}</button>
+      </div>}
     </section>}
     {selection&&<>
       {preview.error?<p role="status">{t('Нацрт није доступан. Проверите упис и закључено полугодиште.')}</p>:
         <ResourceStatus t={t} resource={preview}/>}
       {preview.data&&<>
         <DocumentPreview t={t} preview={preview.data}/>
-        {school.secretary&&!confirm&&<div className="actions"><button className="primary"
+        {school.secretary&&selection.form!=='diploma'&&!confirm&&<div className="actions"><button className="primary"
           onClick={()=>requestConfirmation(selection)}>{t('Издај документ')}</button></div>}
       </>}
     </>}
@@ -76,14 +103,16 @@ export function Documents({t,scope,school,latin}) {
       <Table t={t} headers={['Серијски број','Ученик и документ','Издавање','Радње']} rows={resource.data.documents.map(row=>[
         row.serial_no,<div key={row.id}><strong>{t(row.name)}</strong><p>{t(forms[row.form_type])}</p></div>,
         <div key={row.id}><p>{displayDate(row.issued_at)} · {t(row.issuer)}</p>
-          <p>{t(row.status==='cancelled'?'Поништен':row.duplicate_of?'Дупликат':'Издат')}</p>
+          <p>{t(row.status==='cancelled'?'Поништен':row.duplicate_of?'Дупликат':'Издат')}{row.original_number&&' · '+t('Оригинал бр.')+' '+row.original_number}</p>
           {row.cancel_reason&&<p>{t(row.cancel_reason)}</p>}</div>,
         <div key={row.id} className="stack">
           {row.ready?<a className="document-download" href={'/api/v1'+officeUrl('documents/pdf',scope,{id:row.id})}
             aria-label={t('Преузми PDF')+' · '+row.serial_no}>{t('Преузми PDF')}</a>:
             <span>{t(row.failed?'PDF није направљен.':'PDF се припрема.')}</span>}
-          {row.status==='issued'&&school.secretary&&!row.duplicate_of&&row.term&&!confirm&&<button
-            onClick={()=>requestConfirmation({student:row.student_id,form:row.form_type,term:row.term},row.id)}>{t('Издај дупликат')}</button>}
+          {row.failed&&<button disabled={action.busy} onClick={()=>action.send('documents/retry',{id:row.id})}>
+            {t('Поново направи PDF')}</button>}
+          {row.status==='issued'&&school.secretary&&!row.duplicate_of&&!confirm&&<button
+            onClick={()=>requestConfirmation({student:row.student_id,form:row.form_type,term:row.term??undefined},row.id)}>{t('Издај дупликат')}</button>}
           {row.status==='issued'&&school.director&&(cancel===row.id?
             <form className="stack" onSubmit={submit(async ({reason})=>{
               if (await action.send('documents/cancel',{id:row.id,reason})) setCancel(null);

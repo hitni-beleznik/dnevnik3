@@ -51,7 +51,6 @@ x-app: &app
     MAIL_LINK_KEY: ${MAIL_LINK_KEY:-}
     REDIS_URL: redis://valkey:6379
     AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
-    D3_DEMO_DOCUMENTS: "${D3_DEMO_DOCUMENTS:-1}"
     DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
   depends_on:
     pgbouncer:
@@ -114,6 +113,8 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile
+      args:
+        D3_BUILD: ${D3_BUILD:-demo}
     command: ["node", "deploy/staff-supervisor.mjs"]
     environment:
       <<: *base
@@ -167,7 +168,23 @@ services:
       QUEUE_DB: postgres://queue_worker:demo-queue@pg-primary/postgres
     volumes:
       - attestations:/attestations
-    networks: [data, front, egress]
+    networks: [data, front, egress, render]
+  renderer:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.renderer
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./deploy/renderer-seccomp.json
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    shm_size: 128m
+    mem_limit: 768m
+    pids_limit: 256
+    networks: [render]
   mailpit:
     image: axllent/mailpit:v1.30.0
     networks: [front, ingress]
@@ -190,6 +207,8 @@ networks:
   data:
     internal: true
   front:
+    internal: true
+  render:
     internal: true
   egress:
   ingress:

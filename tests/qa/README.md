@@ -71,6 +71,8 @@ custom subnet.
 
 A case that reproduces an open bug is declared with `test.fail()` and carries the bug ID in its title, for example `[BUG-005]`. It counts as passed while the bug exists and fails the run once the bug is fixed. To close a bug: fix it, change `test.fail(` to `test(` in that case and drop the ID from the title.
 
+BUG-032 is the remaining expected failure. The timetable still counts checks of up to 15 minutes against the day and week limits. The scheduling-rule change is deferred beyond M4.
+
 ## Manual pass
 
 `manual/tour.spec.mjs` walks the README demo (`docker compose up -d --build`, `./deploy/demo-links.sh`) and saves a screenshot of every screen in Cyrillic and Latin to `test-results/qa/manual/`, plus the e-mails from Mailpit and a list of any Cyrillic text left after switching to Latin. It asserts nothing about looks; a person reads the pictures. It changes the demo data (it removes the demo parent and reports the demo teacher's login), so start from a fresh stack.

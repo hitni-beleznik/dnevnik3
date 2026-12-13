@@ -12,8 +12,8 @@ const domainErrors = new Set(['23503','23505','23514','23P01','42501','22023','P
 
 async function apply(client, op, operation) {
   if (operation.type === 'council_close') {
-    await client.query('select app.submit_council_close($1,$2,$3,$4,$5,$6)',
-      [op.school,op.year,operation.council,operation.minutes,JSON.stringify(operation.finals),JSON.stringify(operation.behaviour)]);
+    await client.query('select app.submit_council_close($1,$2,$3,$4,$5,$6,$7)',
+      [op.school,op.year,operation.council,operation.minutes,JSON.stringify(operation.finals),JSON.stringify(operation.behaviour),JSON.stringify(operation.unrated??[])]);
     return;
   }
   if (operation.type === 'change_request') {

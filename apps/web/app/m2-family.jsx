@@ -17,9 +17,14 @@ export function FamilyRecords({ t,student,onBack }) {
       <div className="parent-grid">
         <section className="panel stack">
           <h2>{t('Закључне оцене')}</h2>
-          {!data.finals.length && <p>{t('Још нема закључних оцена.')}</p>}
+          {!data.finals.length && !data.finalHistory?.length && <p>{t('Још нема закључних оцена.')}</p>}
           <ul className="m2-list">{data.finals.map(row=><li key={row.id}><strong>{t(row.subject)}</strong>
             <p>{row.final_value??t(row.final_descriptive)} · {t(termLabel(row.term))}</p>
+            {data.finalHistory?.filter(item=>item.exam&&item.class_id===row.class_id&&item.subject_id===row.subject_id&&item.term===row.term)
+              .map(item=><p key={item.class_id+item.subject_id}>{t('Оцена са испита')} · {t('Одлука већа')}: {t(item.council_value)}</p>)}
+          </li>)}
+          {data.finalHistory?.filter(row=>!row.exam).map(row=><li key={row.class_id+row.subject_id+row.term}>
+            <strong>{t(row.subject)}</strong><p>{t(row.council_value)} · {t(termLabel(row.term))}</p>
           </li>)}</ul>
         </section>
         <section className="panel stack">

@@ -48,7 +48,10 @@ export function PupilDetails({t,pupil,data,reload,inCard=false}) {
     {!data.photo&&!data.birth_date&&!data.address&&!data.contacts.length&&!data.notes&&<p>{t('Нема додатних података за приказ.')}</p>}
     {data.edit_photo&&<form className="stack" onSubmit={upload}>
       <label>{t('Фотографија ученика')}<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required/></label>
-      <button disabled={busy}>{t('Сачувај фотографију')}</button>
+      <div className="actions">
+        <button disabled={busy}>{t('Сачувај фотографију')}</button>
+        {data.photo&&<button type="button" disabled={busy} onClick={()=>send('photo/remove',{})}>{t('Уклони фотографију')}</button>}
+      </div>
     </form>}
     {data.edit_notes&&<form className="stack" onSubmit={event=>{
       event.preventDefault();send('notes',{notes:new FormData(event.currentTarget).get('notes')});
