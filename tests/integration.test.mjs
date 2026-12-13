@@ -89,7 +89,9 @@ test('M2 messaging and preferences authorize both planes independently', async (
   const staffContacts = await call(staffPath,data.staff);
   assert.equal(staffContacts.status,200,JSON.stringify(staffContacts.body));
   assert.ok(staffContacts.body.contacts.some(row=>row.recipient===data.parent));
-  assert.deepEqual((await call(staffPath,data.otherStaff)).body,{ contacts:[],threads:[] });
+  const foreignTeacher=await call(staffPath,data.otherStaff);
+  assert.equal(foreignTeacher.status,404);
+  assert.deepEqual(foreignTeacher.body,{error:'student_unavailable'});
   let parentContacts;
   for (let attempt=0;attempt<15;attempt++) {
     parentContacts = await call(parentPath,data.parentSession);
@@ -98,7 +100,9 @@ test('M2 messaging and preferences authorize both planes independently', async (
   }
   assert.equal(parentContacts.status,200,JSON.stringify(parentContacts.body));
   assert.ok(parentContacts.body.contacts.some(row=>row.recipient===data.teacher));
-  assert.deepEqual((await call(parentPath.replace(data.child,data.secondChild),data.parentSession)).body,{ contacts:[],threads:[] });
+  const foreignParent=await call(parentPath.replace(data.child,data.secondChild),data.parentSession);
+  assert.equal(foreignParent.status,404);
+  assert.deepEqual(foreignParent.body,{error:'student_unavailable'});
   const denied = await call('/api/v1/message-threads',data.otherStaff,'POST',{
     student:data.child,school:data.school,recipient:data.parent,
   });

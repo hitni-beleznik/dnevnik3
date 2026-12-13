@@ -240,7 +240,8 @@ test.describe('S39 messages and quiet hours',() => {
       expect({ name,read:(await parentGet(http,who,'/message-threads/' + thread,result => result.status !== 401)).status,
         write:(await call(http,who,'POST','/messages',{ thread,text:'Туђа порука.' })).status }).toEqual({ name,read:404,write:404 });
     }
-    expect((await call(http,stranger,'GET','/students/' + pupil + '/messages')).body).toEqual({ contacts:[],threads:[] });
+    const denied=await call(http,stranger,'GET','/students/' + pupil + '/messages');
+    expect([denied.status,denied.body]).toEqual([404,{error:'student_unavailable'}]);
     expect((await call(http,teacher,'GET','/message-threads/' + thread)).body.map(row => row.body)).toEqual(['Поверљиво питање.']);
     expect(bodies(thread)).toEqual(['Поверљиво питање.']);
   });
