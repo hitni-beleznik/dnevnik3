@@ -272,23 +272,25 @@ test.describe('S39 messages and quiet hours',() => {
 
   test('S39-E16 quiet hours hold a message notice back until they end, and never a login alert',async ({ request:http }) => {
     const { data,pupil,parent,teacher } = people();
-    const clock = offset => one("select to_char((now() at time zone 'Europe/Belgrade')+($1||' minutes')::interval,'HH24:MI') as t",[String(offset)]).t;
+    const clock = '2026-01-15T11:00:00Z'; // 12:00 in Belgrade
     sqlMany([
       ["insert into push_subscriptions(user_id,endpoint,p256dh,auth) values($1,$2,'p','a')",[data.teacher,'https://fcm.googleapis.com/qa-' + randomUUID()]],
       ["insert into notifications(school_id,user_id,kind,dedupe_key) values($1,$2,'login_alert',$3)",[data.school,data.teacher,'qa-login:' + randomUUID()]],
     ]);
-    const due = () => sql(`select d.kind from app.deliverable_push() d join notifications n on n.id=d.id where n.user_id=$1 and d.kind in ('login_alert','message') order by 1`,[data.teacher]).map(row => row.kind);
-    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:clock(-60),end:clock(60) })).status).toBe(200);
+    const due = () => sql(`select d.kind from app.deliverable_push($2) d join notifications n on n.id=d.id where n.user_id=$1 and d.kind in ('login_alert','message') order by 1`,[data.teacher,clock]).map(row => row.kind);
+    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:'11:00',end:'13:00' })).status).toBe(200);
     const thread = (await open(http,parent,data,pupil,data.teacher)).body.id;
     expect((await call(http,parent,'POST','/messages',{ thread,text:'Порука у тихим сатима.' })).status).toBe(200);
     expect(due(),'inside the quiet window only the security notice goes out').toEqual(['login_alert']);
     expect((await call(http,teacher,'GET','/message-threads/' + thread)).body.map(row => row.body),'the message itself is there to read').toEqual(['Порука у тихим сатима.']);
     // A window that ended a minute ago, and one that wraps over midnight around now.
-    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:clock(-120),end:clock(-1) })).status).toBe(200);
+    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:'10:00',end:'11:59' })).status).toBe(200);
     expect(due()).toEqual(['login_alert','message']);
-    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:clock(1),end:clock(-1) })).status).toBe(200);
+    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:'11:00',end:'12:00' })).status).toBe(200);
+    expect(due(),'the end is inclusive for delivery').toEqual(['login_alert','message']);
+    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:'12:01',end:'11:59' })).status).toBe(200);
     expect(due(),'23 hours 58 minutes of quiet around the clock, with now outside').toEqual(['login_alert','message']);
-    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:clock(-1),end:clock(-2) })).status).toBe(200);
+    expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:'11:59',end:'11:58' })).status).toBe(200);
     expect(due(),'a window over midnight that contains now').toEqual(['login_alert']);
     expect((await call(http,teacher,'POST','/me/quiet-hours',{ start:null,end:null })).status).toBe(200);
     expect(due()).toEqual(['login_alert','message']);

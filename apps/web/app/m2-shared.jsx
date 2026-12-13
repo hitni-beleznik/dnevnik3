@@ -90,14 +90,16 @@ export function QuietHours({ t,plane }) {
 export function Messages({ t,plane,student,onBack }) {
   const contacts = useResource(plane,'/students/'+student+'/messages');
   const [selected,setSelected] = useState('');
-  const conversation = useResource(plane,selected ? '/message-threads/'+selected : null);
+  const thread = contacts.data?.threads.find(item=>item.id===selected);
+  const conversation = useResource(plane,thread ? '/message-threads/'+thread.id : null);
   const [status,setStatus] = useState('');
   const [busy,setBusy] = useState(false);
   useEffect(() => {
     if (!selected) return;
-    const interval = setInterval(conversation.reload,5000);
+    // The family reads from the standby. Discover the thread there before polling its URL.
+    const interval = setInterval(thread ? conversation.reload : contacts.reload,thread ? 5000 : 500);
     return () => clearInterval(interval);
-  },[selected,conversation.reload]);
+  },[selected,Boolean(thread),conversation.reload,contacts.reload]);
   async function select(contact) {
     const thread = contacts.data.threads.find(item=>item.recipient===contact.recipient && item.school_id===contact.school_id);
     setStatus('');
@@ -117,6 +119,7 @@ export function Messages({ t,plane,student,onBack }) {
     const text = new FormData(form).get('text');
     setBusy(true);
     try {
+      if (!navigator.onLine) throw new Error('offline');
       await api(plane,'/messages',{ method:'POST',body:{ thread:selected,text } });
       form.reset();
       conversation.reload();
@@ -125,7 +128,6 @@ export function Messages({ t,plane,student,onBack }) {
     finally { setBusy(false); }
   }
   const available = contacts.data?.contacts ?? [];
-  const thread = contacts.data?.threads.find(item=>item.id===selected);
   return <Screen t={t} title="Поруке" onBack={onBack}>
     <ResourceStatus t={t} resource={contacts}/>
     <section className="panel stack">
