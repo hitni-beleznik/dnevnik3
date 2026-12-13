@@ -1,8 +1,11 @@
 services:
   push-sink:
     read_only: true
-    image: razrednik-app
+    image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
     pull_policy: never
     command: ["node", "tests/push-sink.mjs"]
     depends_on: [valkey, api-staff]
     networks: [data, front]
+  watchdog:
+    volumes:
+      - health-keys:/health-keys

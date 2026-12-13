@@ -7,7 +7,8 @@ export DEMO_TEST_PUSH=1
 export MAILPIT_PORT="${VERIFY_MAILPIT_PORT:-43180}"
 export MAIL_LINK_KEY=$(openssl rand -hex 32)
 export COMPOSE_PROJECT_NAME=razrednik-verify
-export COMPOSE_FILE=compose.yaml:deploy/compose.verify.yaml
+export RAZREDNIK_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" RAZREDNIK_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
+export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${VERIFY_COMPOSE_EXTRA:+:$VERIFY_COMPOSE_EXTRA}"
 mkdir -p test-results
 export VERIFY_REDACTION_FILE="$PWD/test-results/.redaction-patterns"
 (umask 077; : >"$VERIFY_REDACTION_FILE")
@@ -29,7 +30,7 @@ wait_for_api() {
 }
 
 bash deploy/verify-security.sh source
-node --test tests/unit.test.mjs tests/static.test.mjs | tee test-results/unit.log
+node --test tests/unit.test.mjs tests/static.test.mjs tests/m2.test.mjs | tee test-results/unit.log
 docker compose down -v --remove-orphans
 export PARENT_ORIGIN="$PUBLIC_ORIGIN"
 docker compose up -d --build
@@ -48,7 +49,7 @@ for project in mobile desktop; do
   wait_for_api
   docker run --rm --init --network host --ipc host \
     --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-    -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
+    -e RAZREDNIK_APP_IMAGE -e RAZREDNIK_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
     -e MAILPIT_PORT -e MAIL_LINK_KEY -e VERIFY_REDACTION_FILE -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
     -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
     -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \
@@ -66,6 +67,7 @@ for ((attempt=0;attempt<15;attempt++)); do
 done
 backup=$(bash deploy/backup.sh)
 bash deploy/restore-test.sh "$backup" | tee test-results/restore.log
+docker compose down -v --remove-orphans
 bash tests/schema/schema-test.sh >test-results/schema.log 2>&1 || {
   tail -80 test-results/schema.log
   exit 1

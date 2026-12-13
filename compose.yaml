@@ -1,7 +1,7 @@
 name: razrednik
 
 x-postgres: &postgres
-  image: razrednik-db
+  image: ${RAZREDNIK_DB_IMAGE:-razrednik-db}
   pull_policy: never
   command:
     - postgres
@@ -41,7 +41,7 @@ x-postgres: &postgres
 
 x-app: &app
   read_only: true
-  image: razrednik-app
+  image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
   pull_policy: never
   environment: &base
     PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
@@ -127,7 +127,7 @@ services:
       STANDBY_DB: postgres://api_parent:demo-parent@pgbouncer:6432/standby
   web:
     read_only: true
-    image: razrednik-app
+    image: ${RAZREDNIK_APP_IMAGE:-razrednik-app}
     pull_policy: never
     command: ["node", "deploy/web.mjs"]
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]

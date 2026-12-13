@@ -440,3 +440,35 @@ export async function mailFor(request,to) {
 // Console noise that an expected condition produces.
 export const OFFLINE_NOISE = /ERR_INTERNET_DISCONNECTED|ERR_FAILED|ERR_NETWORK_CHANGED|ERR_CONNECTION/;
 export const status = code => new RegExp('status of ' + code + '|5xx: ' + code);
+
+export function m2Screenshot(page,info,screen) {
+  const folder = resolve('test-results/screenshots',info.project.name);
+  mkdirSync(folder,{ recursive:true });
+  return page.screenshot({ path:resolve(folder,screen+'.png'),animations:'disabled',fullPage:true });
+}
+
+export function healthKey(data) {
+  const { session,cookie } = makeSession(data.director);
+  const secret = cookie.split('.')[1];
+  sqlMany([
+    ['set session authorization api_staff'],
+    ['select app.begin_request($1,$2)',[session,secret]],
+    ['select app.confirm_class_teacher_health_access($1,$2)',[data.classId,data.teacher]],
+    ['reset session authorization'],
+  ]);
+  const key = randomUUID();
+  const hex = compose('exec','-T','-u','root','watchdog','node','--input-type=module','-e',`
+    import * as pgp from './apps/api/node_modules/openpgp/dist/node/openpgp.mjs';
+    import { writeFile,chown } from 'node:fs/promises';
+    const { publicKey,privateKey } = await pgp.generateKey({
+      type:'rsa',rsaBits:2048,userIDs:[{ name:'Synthetic school key' }],format:'armored',
+    });
+    const path = '/health-keys/'+process.argv[1]+'.asc';
+    await writeFile(path,privateKey,{ mode:0o400,flag:'wx' });
+    await chown(path,1000,1000);
+    const key = await pgp.readKey({ armoredKey:publicKey });
+    console.log(Buffer.from(key.write()).toString('hex'));
+  `,key).trim();
+  sql("insert into app.health_keys(school_id,key_id,public_key) values($1,$2,decode($3,'hex'))",[data.school,key,hex]);
+  return key;
+}

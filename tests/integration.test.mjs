@@ -54,6 +54,75 @@ test('roles and routes enforce independent plane sessions and RLS scope', async 
   assert.equal((await call('/papi/v1/sync/push',twoPlanes,'POST',{})).status,404);
 });
 
+test('M2 class routes validate input and isolate assigned teachers, class teachers, and parents', async () => {
+  const root = '/api/v1/classes/'+data.classId;
+  for (const [part,owner,other] of [
+    ['/lessons?monday='+date,200,404],['/tests',200,404],['/report?term=1',200,404],
+    ['/term?term=1',200,404],['/absence-queue',200,404],
+  ]) {
+    for (const [actor,expected] of [['staff',owner],['otherStaff',other],['parentSession',401]]) {
+      const result = await call(root+part,data[actor]);
+      assert.equal(result.status,expected,JSON.stringify({ part,actor,body:result.body }));
+    }
+  }
+  assert.equal((await call(root+'/term?term=3',data.staff)).status,400);
+  assert.equal((await call(root+'/lessons?monday=invalid',data.staff)).status,400);
+  assert.equal((await call('/api/v1/assignments/'+data.assignment+'/homework',data.staff)).status,200);
+  assert.equal((await call('/api/v1/assignments/'+data.assignment+'/homework',data.otherStaff)).status,404);
+  assert.deepEqual((await call('/api/v1/discipline',data.otherStaff)).body,{ cases:[],steps:[],work:[] });
+  assert.deepEqual((await call('/api/v1/change-requests',data.otherStaff)).body,[]);
+  for (const part of ['schoolwork','justifications']) {
+    const allowed = await call('/papi/v1/children/'+data.child+'/'+part,data.parentSession);
+    assert.equal(allowed.status,200,JSON.stringify(allowed.body));
+    assert.equal(allowed.source,'standby');
+    assert.equal((await call('/papi/v1/children/'+data.secondChild+'/'+part,data.parentSession)).status,404);
+    assert.equal((await call('/papi/v1/children/'+data.child+'/'+part,data.staff)).status,401);
+  }
+});
+
+test('M2 messaging and preferences authorize both planes independently', async () => {
+  const data = JSON.parse(fixture('message-scope'));
+  if (process.env.VERIFY_REDACTION_FILE) appendFileSync(process.env.VERIFY_REDACTION_FILE,
+    [data.setup,data.invite,...Object.values(data).map(entry=>entry?.token).filter(Boolean)].join('\n')+'\n');
+  const staffPath = '/api/v1/students/'+data.child+'/messages';
+  const parentPath = '/papi/v1/students/'+data.child+'/messages';
+  const staffContacts = await call(staffPath,data.staff);
+  assert.equal(staffContacts.status,200,JSON.stringify(staffContacts.body));
+  assert.ok(staffContacts.body.contacts.some(row=>row.recipient===data.parent));
+  assert.deepEqual((await call(staffPath,data.otherStaff)).body,{ contacts:[],threads:[] });
+  let parentContacts;
+  for (let attempt=0;attempt<15;attempt++) {
+    parentContacts = await call(parentPath,data.parentSession);
+    if (parentContacts.status===200) break;
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  assert.equal(parentContacts.status,200,JSON.stringify(parentContacts.body));
+  assert.ok(parentContacts.body.contacts.some(row=>row.recipient===data.teacher));
+  assert.deepEqual((await call(parentPath.replace(data.child,data.secondChild),data.parentSession)).body,{ contacts:[],threads:[] });
+  const denied = await call('/api/v1/message-threads',data.otherStaff,'POST',{
+    student:data.child,school:data.school,recipient:data.parent,
+  });
+  assert.equal(denied.status,403);
+  const thread = await call('/api/v1/message-threads',data.staff,'POST',{
+    student:data.child,school:data.school,recipient:data.parent,
+  });
+  assert.equal(thread.status,200,JSON.stringify(thread.body));
+  assert.equal((await call('/api/v1/message-threads/'+thread.body.id,data.otherStaff)).status,404);
+  assert.equal((await call('/api/v1/messages',data.otherStaff,'POST',{ thread:thread.body.id,text:'Синтетичка порука' })).status,404);
+  assert.equal((await call('/api/v1/messages',data.staff,'POST',{ thread:thread.body.id,text:'Синтетичка порука' })).status,200);
+  assert.equal((await call('/api/v1/messages',data.staff,'POST',{ thread:thread.body.id,text:'  ' })).status,400);
+  const preferred = await call('/api/v1/me/preferences',data.staff);
+  assert.equal(preferred.status,200);
+  assert.equal((await call('/api/v1/me/locale',data.staff,'POST',{ locale:'sr-Latn' })).status,200);
+  assert.equal((await call('/api/v1/me/locale',data.parentSession,'POST',{ locale:'sr-Latn' })).status,401);
+  assert.equal((await call('/api/v1/me/quiet-hours',data.staff,'POST',{ start:'22:00',end:'06:00' })).status,200);
+  assert.equal((await call('/api/v1/me/quiet-hours',data.staff,'POST',{ start:'22:00',end:null })).status,400);
+  assert.equal((await call('/api/v1/me/activity',data.staff,'POST',{})).status,200);
+  assert.equal((await call('/api/v1/me/activity',null,'POST',{})).status,401);
+  assert.equal((await call('/api/v1/me/locale',data.staff,'POST',{ locale:'sr-Cyrl' })).status,200);
+  assert.equal((await call('/api/v1/me/quiet-hours',data.staff,'POST',{ start:null,end:null })).status,200);
+});
+
 test('session UUID and credentials from another session cannot authenticate', async () => {
   assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session+'.'+data.otherStaff.token })).status,401);
   assert.equal((await call('/api/v1/home',{ cookie:'__Host-razrednik-staff='+data.staff.session })).status,401);

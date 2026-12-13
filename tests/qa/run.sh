@@ -15,10 +15,12 @@ export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export PARENT_ORIGIN="http://parent.localhost:$WEB_PORT"
 export DEMO_TEST_PUSH=1
 export MAILPIT_PORT="${QA_MAILPIT_PORT:-43190}"
-export COMPOSE_PROJECT_NAME=razrednik-qa
-export COMPOSE_FILE=compose.yaml:deploy/compose.verify.yaml
-mkdir -p test-results/qa
-key_file=test-results/qa/.mail-link-key
+export COMPOSE_PROJECT_NAME="${QA_PROJECT_NAME:-razrednik-qa}"
+export RAZREDNIK_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" RAZREDNIK_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
+export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${QA_COMPOSE_EXTRA:+:$QA_COMPOSE_EXTRA}"
+export QA_OUTPUT="${QA_OUTPUT:-test-results/qa}"
+mkdir -p "$QA_OUTPUT"
+key_file="$QA_OUTPUT/.mail-link-key"
 if [[ ${QA_REUSE:-0} == 1 && -f $key_file ]]; then
   MAIL_LINK_KEY=$(<"$key_file")
 else
@@ -29,7 +31,7 @@ export MAIL_LINK_KEY
 
 cleanup() {
   result=$?
-  docker compose logs --no-color >test-results/qa/compose.log 2>&1 || true
+  docker compose logs --no-color >"$QA_OUTPUT/compose.log" 2>&1 || true
   if [[ ${QA_KEEP:-0} != 1 ]]; then
     docker compose down -v --remove-orphans
     rm -f "$key_file"
@@ -59,9 +61,9 @@ docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
 docker run --rm --init --network host --ipc host \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-  -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
-  -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
+  -e RAZREDNIK_APP_IMAGE -e RAZREDNIK_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
+  -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \
   mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d \
-  node node_modules/@playwright/test/cli.js test -c tests/qa/playwright.config.mjs "$@" | tee test-results/qa/qa.log
+  node node_modules/@playwright/test/cli.js test -c tests/qa/playwright.config.mjs "$@" | tee "$QA_OUTPUT/qa.log"

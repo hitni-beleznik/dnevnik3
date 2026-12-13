@@ -10,7 +10,7 @@ const year = id(3);
 const teacher = id(4);
 const child = id(176);
 
-async function seedInvite() {
+async function seedInvite(student = child) {
   const parent = randomUUID();
   const address = parent + '@example.invalid';
   const invite = randomToken();
@@ -18,10 +18,10 @@ async function seedInvite() {
   await db.query('insert into users(id,first_name,last_name) values($1,$2,$3)',[parent,'Тања','Искрић']);
   await db.query('insert into app.verified_addresses(user_id,email) values($1,$2)',[parent,address]);
   await db.query(`insert into guardians(school_id,student_id,invite_email,invited_at,invite_token_hash,invite_expires_at)
-    values($1,$2,$3,now(),$4,now()+interval '72 hours')`,[school,child,address,hash(invite)]);
+    values($1,$2,$3,now(),$4,now()+interval '72 hours')`,[school,student,address,hash(invite)]);
   await db.query(`insert into app.passkey_setups(token_hash,user_id,expires_at) values($1,$2,now()+interval '72 hours')`,
     [hash(setup),teacher]);
-  return { setup,invite,parent,child,school,year,teacher };
+  return { setup,invite,parent,child:student,school,year,teacher };
 }
 
 async function makeSession(user,plane,activeMembership = true) {
@@ -38,8 +38,8 @@ async function makeSession(user,plane,activeMembership = true) {
     privateKey:keys.privateKey.export({ format:'pem',type:'pkcs8' }) };
 }
 
-async function seedIntegration() {
-  const links = await seedInvite();
+async function seedIntegration(student = child) {
+  const links = await seedInvite(student);
   await db.query(`insert into memberships(school_id,user_id,role) values($1,$2,'guardian')`,[school,links.parent]);
   await db.query(`update guardians set user_id=$1,accepted_at=now(),invite_token_hash=null,invite_expires_at=null where invite_token_hash=$2`,
     [links.parent,hash(links.invite)]);
@@ -77,6 +77,8 @@ try {
     console.log(JSON.stringify(result));
   } else if (action === 'coordinator-session') {
     console.log(JSON.stringify(await makeSession(id(6),'staff')));
+  } else if (action === 'message-scope') {
+    console.log(JSON.stringify(await seedIntegration(id(178))));
   } else if (action === 'details') {
     console.log(JSON.stringify(await details(value)));
   } else if (action === 'health-key') {

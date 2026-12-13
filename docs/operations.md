@@ -36,11 +36,31 @@ The Graphile Worker writes a signed attestation for each new stream tip to an in
 
 Push is opt-in. The worker sends only a type and an opaque identifier, checks guardian access again at dispatch, and records delivery per subscription. The browser replaces repeated notifications with the same tag. The small duplicate delivery window after a provider accepts a push and before the worker records that outcome is unavoidable without a shared provider transaction. The local test sink verifies VAPID, decrypts the message and injects the delivered payload into Chromium's service worker. It asserts the service worker's call to display the notification. Headless Chromium can suppress the operating-system notification itself. The test exercises no external provider accounts.
 
-## Known M1 limits
+## M2 migrations
 
-- The demo uses a single school and one currently assigned class for the teacher walkthrough. The roster pull uses content-based cursors and sends a complete replacement snapshot when data changes. Browser storage is scoped by account inside the app. A pilot needs managed devices and a policy for local data at rest, retention and shared browser profiles.
-- Offline writes are queued for seven days under a signed grant and require a current passkey session when replayed. A new login can resume that device's queue. Staff accounts on one browser profile use separate signing keys, snapshots and queues. One staff account is active at a time. Signing in as another teacher locks the previous teacher's tabs, and their queued entries wait until that teacher signs back in.
-- The class tile, lesson form, card, notifications and conflict panel cover the M1 workflow. Timetable-derived suggestions, register editing, draft recovery, correction UI, descriptive grades, quiet hours, TOTP recovery, PDF rendering, national integrations and deployment hardening remain further work.
+- [0008](../packages/db/migrations/0008.sql) records the exact teaching assignment on new written tests and associates bulk grades with the test. A unique index and an atomic database write prevent duplicate or partially applied grades. The migration also adds descriptive drafts and outcomes, descriptive behaviour grades for primary first-year pupils, term locking for M2 council sessions, both absence decision outcomes, disciplinary transitions, and relationship-scoped family projections. Existing written tests can lack an assignment and existing descriptive assessments are treated as final. Existing councils retain their records.
+- [0009](../packages/db/migrations/0009.sql) adds limited account-name and locale lookups, quiet hours for ordinary notifications, teacher–guardian contacts and message notifications, and a read-only family timetable projection. The old notification preference defaults still apply when quiet hours are unset.
+
+## M2 entry and close
+
+- On a fresh synthetic demo database, `deploy/demo-links.sh --m2` also prints a first-grade teacher link, a director link and a read-only pupil link. Open each account in its own browser profile. These are demo credentials.
+- Bulk grade entry uses **one signed operation per submitted grid**. All filled cells are stored in the same transaction, using the test's date and type. Blank cells are skipped. A rejected cell prevents every grade in that submission from being written. Transport retries replay the finished receipt. A second submission that includes a pupil already graded on the same test is rejected.
+- The start of the active school year anchors the weekly alphabetical monitor rotation. The teacher can override the pair on a lesson. A stale monitor who is no longer enrolled for the lesson is omitted during synchronization. The absence and grade checks are independent of monitor selection.
+- The minimum warning counts grades within the active term. A one-period subject has a primary threshold of two and other subjects use four. Secondary schools can supply integer `minimum_grades_per_term` and `minimum_grades_one_hour` entries on the curriculum item's versioned codebook. Missing values use the primary thresholds and display a verification note.
+- The managed council checks for proposed grades for the relevant class or group pupils and decided absences in the selected term. It stores minutes, finals and behaviour in one transaction. Closing it freezes proposals, lessons, grades, absences, written tests, activities and homework in that term. Primary first-year behaviour is descriptive. Decisions from disciplinary cases in the term are displayed alongside each pupil for the council's consideration.
+- Normal staff devices queue signed register changes locally under the seven-day grant. An active passkey session is required at replay. Health justification text is encrypted by the parent API before PostgreSQL sees it. Only a confirmed class teacher can fetch it for decryption. Keep health reasons and messages out of durable browser storage. Submission of a parent justification or message requires connectivity.
+- Shared-computer mode limits the session to two hours. Valkey tracks a ten-minute idle lease renewed by actual browser activity. The web app keeps the signing key and staff state in memory and requires a connection for writes. Account switching keeps separately enrolled trusted devices' queues available under their ordinary credentials.
+- The Playwright verification profile uses Chromium's virtual WebAuthn authenticator. The WebAuthn options allow operating-system and third-party credential providers such as Proton Pass on GrapheneOS. The automated test checks the options and setup copy. The separate real-phone test in the milestone brief exercised Proton Pass itself.
+- The browser verification suite applies 4× CPU throttling and a slow 4G profile to the lesson form. The gate requires an editable form in under 2.5 seconds and a signed IndexedDB write in under 300 ms. QA captures mobile and desktop workflow screenshots under `test-results/screenshots/`.
+
+For an independent QA shard, pass the Playwright `--project` and `--shard` flags to `pnpm qa`. Give each concurrent invocation distinct values for `QA_PROJECT_NAME`, `QA_OUTPUT`, `QA_WEB_PORT` and `QA_MAILPIT_PORT`. The QA runner uses a fresh database and removes its volumes on exit. On a host with exhausted Docker address pools, `QA_COMPOSE_EXTRA` or `VERIFY_COMPOSE_EXTRA` can point to an additional Compose file that assigns unused bridge subnets.
+
+## Remaining limits
+
+- The class report counts held lessons and periods by subject and teacher. Movement reports, PDF/CSV exports, class-exam workflows, non-council minutes, announcements, and parent meetings are separate work.
+- The written-test schedule offers a month filter and day/week checks. It does not expose a visual month grid or bulk-entry history per test.
+- Subject outcome templates are generic. The national outcome catalogue and national integrations remain separate work.
+- M1's roster pull still uses content-based cursors and complete replacement snapshots. A deployment needs managed-device and retention policies, plus the operations controls described above.
 
 ## Brand assets
 
