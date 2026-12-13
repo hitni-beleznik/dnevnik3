@@ -4,29 +4,68 @@ cd "$(dirname "$0")/.."
 export WEB_PORT="${VERIFY_WEB_PORT:-43179}"
 export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export DEMO_TEST_PUSH=1
-export COMPOSE_PROJECT_NAME=dnevnik-v2-verify
+export MAILPIT_PORT="${VERIFY_MAILPIT_PORT:-43180}"
+export MAIL_LINK_KEY=$(openssl rand -hex 32)
+export COMPOSE_PROJECT_NAME=razrednik-verify
 export COMPOSE_FILE=compose.yaml:deploy/compose.verify.yaml
 mkdir -p test-results
+export VERIFY_REDACTION_FILE="$PWD/test-results/.redaction-patterns"
+(umask 077; : >"$VERIFY_REDACTION_FILE")
 cleanup() {
   result=$?
   if [[ $result != 0 ]]; then docker compose logs --no-color >test-results/compose.log 2>&1 || true; fi
   docker compose down -v --remove-orphans
+  rm -f "$VERIFY_REDACTION_FILE"
   exit "$result"
 }
 trap cleanup EXIT
-node --test tests/unit.test.mjs | tee test-results/unit.log
+
+wait_for_api() {
+  for ((attempt=0;attempt<60;attempt++)); do
+    if docker compose exec -T api-staff node -e "Promise.all(['api-staff','api-parent'].map(async h=>{if (!(await fetch('http://'+h+':8080/readyz')).ok) process.exitCode=1}))" >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  return 1
+}
+
+bash deploy/verify-security.sh source
+node --test tests/unit.test.mjs tests/static.test.mjs | tee test-results/unit.log
+docker compose down -v --remove-orphans
+export PARENT_ORIGIN="$PUBLIC_ORIGIN"
 docker compose up -d --build
-for ((attempt=0; attempt<60; attempt++)); do
-  if curl -fsS "$PUBLIC_ORIGIN/readyz" > /dev/null && curl -fsS "$PUBLIC_ORIGIN/parent/readyz" > /dev/null; then break; fi
-  if (( attempt == 59 )); then exit 1; fi
-  sleep 1
-done
+wait_for_api
+bash deploy/verify-security.sh bundle
 node --test tests/integration.test.mjs | tee test-results/integration.log
+docker compose logs --no-color >test-results/compose-integration.log
+bash deploy/verify-security.sh logs test-results/compose-integration.log
 
 docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
-docker run --rm --init --network host --ipc host   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)"   -e PUBLIC_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH   -e HOME=/tmp   -v "$PWD:$PWD" -w "$PWD"   -v /var/run/docker.sock:/var/run/docker.sock   -v "$docker_bin":/usr/local/bin/docker:ro   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro   mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d   node node_modules/@playwright/test/cli.js test | tee test-results/playwright.log
+export PARENT_ORIGIN="http://parent.localhost:$WEB_PORT"
+for project in mobile desktop; do
+  docker compose down -v --remove-orphans
+  docker compose up -d --no-build
+  wait_for_api
+  docker run --rm --init --network host --ipc host \
+    --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+    -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
+    -e MAILPIT_PORT -e MAIL_LINK_KEY -e VERIFY_REDACTION_FILE -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
+    -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \
+    mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d \
+    node node_modules/@playwright/test/cli.js test --project "$project" | tee "test-results/browser-$project.log"
+  docker compose logs --no-color >"test-results/compose-$project.log"
+  bash deploy/verify-security.sh logs "test-results/compose-$project.log"
+done
 
+for ((attempt=0;attempt<15;attempt++)); do
+  anchored=$(docker compose exec -T pg-primary psql -XAt -U postgres -c     'select coalesce(bool_and(app.verify_audit_chain(stream_id,school_year_id,stream_kind)),false) from app.audit_tips')
+  if [[ $anchored == t ]]; then break; fi
+  if (( attempt == 14 )); then echo 'Audit worker did not publish every current tip' >&2; exit 1; fi
+  sleep 1
+done
+backup=$(bash deploy/backup.sh)
+bash deploy/restore-test.sh "$backup" | tee test-results/restore.log
 bash tests/schema/schema-test.sh >test-results/schema.log 2>&1 || {
   tail -80 test-results/schema.log
   exit 1
