@@ -39,7 +39,7 @@ export async function grantValid(bundle, device, user) {
     new TextEncoder().encode(bundle.grant));
 }
 
-export async function queue(account,assignment,payload) {
+export async function queue(account,assignment,payload,absenceNames) {
   const device = await deviceFor('staff');
   if (!await grantValid(await saved('grant:' + device.id),device,account.user)) {
     throw new Error('offline_grant_expired');
@@ -51,7 +51,7 @@ export async function queue(account,assignment,payload) {
       time:Math.floor(Date.now()/1000),payload:writePayload.parse(payload),
     };
     op.signature = await Dexie.waitFor(sign(device.key,signatureMessage(op)));
-    await db.outbox.add({ ...op,status:'pending',assignment:assignment.id });
+    await db.outbox.add({ ...op,status:'pending',assignment:assignment.id,absenceNames });
     await save('seq:' + device.id,seq);
     return op.id;
   });

@@ -1,5 +1,5 @@
 // F16 — Account takeover response: new-login alert -> S41 -> „Нисам ја” -> every session and passkey revoked.
-import { test,expect,origin,parentOrigin,OFFLINE_NOISE,PARENT_SECURITY_403,status,seedTeacher,seedGuardian,reinvite,setupLink,makeSession,seedGrade,
+import { test,expect,origin,parentOrigin,OFFLINE_NOISE,status,seedTeacher,seedGuardian,reinvite,setupLink,makeSession,seedGrade,
   teacherSession,authenticator,staffSignIn,parentSignIn,saveLesson,expectOutbox,outbox,storedAccount,lessonsFor,mailFor,
   sql,one,today,display,scan,expectNoSideScroll,tabTo } from './support/qa.mjs';
 
@@ -57,7 +57,7 @@ test.describe('F16 „Нисам ја”',() => {
   });
 
   test('F16-H2 „Нисам ја” on the parent side closes access until the school sends a new invite',async ({ page,context,guard }) => {
-    guard.allow(status(401),PARENT_SECURITY_403);
+    guard.allow(status(401));
     const data = seedTeacher();
     const guardian = seedGuardian(data.students[0].id);
     await authenticator(context,page);
@@ -207,7 +207,7 @@ test.describe('F16 „Нисам ја”',() => {
     expect((await request.get(origin + '/api/v1/home',{ headers:{ cookie:colleague.cookie } })).status()).toBe(200);
   });
 
-  test.fail('F16-E11c a parent sees their own sessions and devices on the security screen [BUG-002]',async ({ page,context }) => {
+  test('F16-E11c a parent sees their own sessions and devices on the security screen [BUG-002]',async ({ page,context }) => {
     const data = seedTeacher();
     const guardian = seedGuardian(data.students[0].id);
     await authenticator(context,page);
@@ -218,7 +218,7 @@ test.describe('F16 „Нисам ја”',() => {
     await expect(page.getByText('Подаци о пријавама тренутно нису доступни.')).toHaveCount(0);
   });
 
-  test.fail('F16-E12 a login just after midnight is listed under the Belgrade date [BUG-008]',async ({ page,context }) => {
+  test('F16-E12 a login just after midnight is listed under the Belgrade date [BUG-008]',async ({ page,context }) => {
     const data = await teacherSession(context,page);
     const night = makeSession(data.teacher,'staff');
     // 23:30 UTC on 11 December is 00:30 on 12 December in Belgrade.
@@ -266,7 +266,7 @@ test.describe('F16 „Нисам ја”',() => {
     await scan(page,'S41 security with two sessions');
   });
 
-  test.fail('F16-E15c in the dark colour scheme „Нисам ја” has enough contrast [BUG-019]',async ({ page,context }) => {
+  test('F16-E15c in the dark colour scheme „Нисам ја” has enough contrast [BUG-019]',async ({ page,context }) => {
     await teacherSession(context,page);
     await page.emulateMedia({ colorScheme:'dark' });
     await openSecurity(page);

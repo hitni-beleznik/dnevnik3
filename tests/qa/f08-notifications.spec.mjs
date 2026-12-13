@@ -135,13 +135,18 @@ test.describe('F08 notifications',() => {
     expect(await data.sink.messages()).toHaveLength(1);
   });
 
-  test.fail('F08-E7 after a reload the parent can see that push is on and can switch it off [BUG-015]',async ({ page,context,request }) => {
-    await family(context,page,request);
+  test('F08-E7 after a reload the parent can see that push is on and can switch it off [BUG-015]',async ({ page,context,request }) => {
+    const data = await family(context,page,request);
     await enablePush(page);
     await page.reload();
     await expect(page.getByRole('heading',{ name:CHILD })).toBeVisible();
-    await expect(page.getByRole('button',{ name:/Искључи обавештења/ }).or(page.getByText('Обавештења су укључена.')),
-      'the state of push notifications must be visible and reversible').toBeVisible({ timeout:4000 });
+    const disable = page.getByRole('button',{ name:'Искључи обавештења' });
+    await expect(disable).toBeVisible();
+    await disable.click();
+    await expect(page.getByRole('status')).toContainText('Обавештења су искључена.');
+    await page.reload();
+    await expect(page.getByRole('button',{ name:'Укључи обавештења' })).toBeVisible();
+    expect(subscriptions(data.guardian.parent)).toBe(0);
   });
 
   test('F08-E8 slow network: the digest switch ends in the saved state',async ({ page,context,request }) => {

@@ -41,7 +41,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
 
   app.post(prefix + '/auth/passkey/options', body(optionsInput), async request => {
     const { link, invite } = request.body;
-    await security.rate(request, 'passkey_options', link || invite, 60);
+    await security.publicRate(request, 'passkey_options', link || invite, 60);
     if ((link && plane !== 'staff') || (invite && plane !== 'parent') || (link && invite)) throw signInFailed();
     let user;
     let mode = 'authentication';
@@ -79,12 +79,12 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
 
   app.post(prefix + '/auth/passkey/verify', body(assertionInput), async (request, reply) => {
     const input = request.body;
-    await security.rate(request, 'passkey_verify', input.response.id, 40);
+    await security.publicRate(request, 'passkey_verify', input.response.id, 40);
     const record = JSON.parse(await redis.getDel('challenge:' + input.attempt));
     if (!record || record.plane !== plane || (input.invite ? hash(input.invite).toString('hex') : undefined) !== record.inviteHash) {
       throw signInFailed();
     }
-    if (input.invite) await security.rate(request, 'invite', record.user, 20);
+    if (input.invite) await security.rate('invite:account', record.user, 20);
     const keyBytes = Buffer.from(input.publicKey, 'base64url');
     if (!verify('sha256', Buffer.from(record.challenge), deviceKey(keyBytes),
       rawToDer(Buffer.from(input.deviceProof, 'base64url')))) throw signInFailed();
@@ -132,11 +132,16 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
         if (!used.rowCount) throw signInFailed();
       }
 
-      const { rows: [existing] } = await client.query('select user_id,public_key,revoked_at from devices where id=$1', [input.device]);
+      const { rows: [existing] } = await client.query('select user_id,public_key,revoked_at from devices where id=$1 for update', [input.device]);
       // Leave headroom for database clock granularity and the lifetime constraint.
       const expiresAt = new Date(Date.now() + (seconds - 30) * 1000);
       if (existing) {
-        if (existing.user_id !== user || existing.revoked_at || !existing.public_key.equals(keyBytes)) throw signInFailed();
+        if (existing.user_id !== user || !existing.public_key.equals(keyBytes)) throw signInFailed();
+        if (existing.revoked_at) {
+          if (!record.linkHash) throw new Failure(401,'device_revoked');
+          await client.query('select app.restore_setup_device($1,$2,$3,$4,$5)',
+            [user,input.device,keyBytes,session,expiresAt]);
+        }
         await client.query(`insert into sessions(id,user_id,device_id,plane,token_hash,expires_at,ip_hash)
           values($1,$2,$3,$4,$5,$6,$7)`, [session,user,input.device,plane,hash(secret),expiresAt,hash(request.ip)]);
       } else {

@@ -242,7 +242,7 @@ export async function openCard(page,pupil) {
 }
 
 export async function openSync(page) {
-  await page.getByRole('button',{ name:'Синхронизација' }).click();
+  await page.getByRole('button',{ name:/^Синхронизација/ }).click();
   await expect(page.getByRole('heading',{ name:'Синхронизација' })).toBeVisible();
 }
 
@@ -427,8 +427,12 @@ export async function fakePush(context,request,host) {
   await context.grantPermissions(['notifications'],{ origin:host });
   await context.addInitScript(subscription => {
     Notification.requestPermission = async () => 'granted';
-    PushManager.prototype.getSubscription = async () => null;
-    PushManager.prototype.subscribe = async () => ({ toJSON:() => ({ endpoint:subscription.endpoint,keys:subscription.keys }) });
+    const push = {
+      toJSON:() => ({ endpoint:subscription.endpoint,keys:subscription.keys }),
+      unsubscribe:async () => { localStorage.removeItem('qa-push'); return true; },
+    };
+    PushManager.prototype.getSubscription = async () => localStorage.getItem('qa-push') === subscription.endpoint ? push : null;
+    PushManager.prototype.subscribe = async () => { localStorage.setItem('qa-push',subscription.endpoint); return push; };
   },sink);
   return { id:sink.id,messages:async () => (await request.get(origin + '/__test/push/' + sink.id)).json() };
 }
@@ -450,10 +454,6 @@ export async function mailFor(request,to) {
     return { subject:full.Subject,text:full.Text };
   }));
 }
-
-// BUG-002: on the parent plane the Security screen's session and device lists answer 403.
-// Cases that only pass through that screen allow this noise; F16-E11c asserts the lists (test.fail).
-export const PARENT_SECURITY_403 = /status of 403/;
 
 // Console noise that an expected condition produces.
 export const OFFLINE_NOISE = /ERR_INTERNET_DISCONNECTED|ERR_FAILED|ERR_NETWORK_CHANGED|ERR_CONNECTION/;

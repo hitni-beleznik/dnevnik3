@@ -119,7 +119,7 @@ test.describe('F01 lesson with absences',() => {
     expect(lessonsFor(data.assignment)).toHaveLength(1);
   });
 
-  test.fail('F01-E6 browser Back from the lesson form returns to the class list and keeps the app open [BUG-005]',async ({ page,context }) => {
+  test('F01-E6 browser Back from the lesson form returns to the class list and keeps the app open [BUG-005]',async ({ page,context }) => {
     await teacherSession(context,page);
     const tab = await context.newPage();
     await tab.goto(origin + '/');
@@ -157,7 +157,7 @@ test.describe('F01 lesson with absences',() => {
     expect(lessonsFor(data.assignment)).toMatchObject([{ topic:'Спора мрежа',absences:1 }]);
   });
 
-  test.fail('F01-E8b other users behind the same address do not lock a teacher out [BUG-001]',async ({ page,context,request,guard }) => {
+  test('F01-E8b other users behind the same address do not lock a teacher out [BUG-001]',async ({ page,context,request,guard }) => {
     guard.allow(status(429));
     await teacherSession(context,page);
     const colleague = makeSession(seedTeacher().teacher,'staff');
@@ -169,6 +169,19 @@ test.describe('F01 lesson with absences',() => {
       }
       await page.waitForTimeout(8000);
       await expect(page.getByText('Сервер тренутно не ради.',{ exact:false }),'no outage banner while the server is up').toHaveCount(0);
+    } finally { clearRateLimits(); }
+  });
+
+  test('F01-E8c a school NAT supports 40 simultaneous staff sessions',async ({ request }) => {
+    const school = seedTeacher({ pupils:[] });
+    const accounts = Array.from({ length:40 },() => seedTeacher({ place:school,pupils:[] }));
+    const cookies = accounts.map(({ teacher }) => makeSession(teacher).cookie);
+    clearRateLimits();
+    try {
+      for (let round = 0;round < 9;round++) {
+        const responses = await Promise.all(cookies.map(cookie => request.get(origin + '/api/v1/home',{ headers:{ cookie } })));
+        expect(responses.map(response => response.status())).toEqual(cookies.map(() => 200));
+      }
     } finally { clearRateLimits(); }
   });
 
@@ -257,7 +270,7 @@ test.describe('F01 lesson with absences',() => {
     }
   });
 
-  test.fail('F01-E12b a lesson dated in the future is refused [BUG-003]',async ({ page,context,mobile }) => {
+  test('F01-E12b a lesson dated in the future is refused [BUG-003]',async ({ page,context,mobile }) => {
     const data = await teacherSession(context,page);
     await saveLesson(page,{ topic:'Час који још није одржан',date:shiftDate(today(),7),absent:['Џајић'],mobile });
     await expect.poll(async () => (await outbox(page))[0].status).not.toBe('pending');
@@ -274,7 +287,7 @@ test.describe('F01 lesson with absences',() => {
     await expect(page.getByText('Проверите податке и поново унесите запис.',{ exact:false })).toBeVisible();
   });
 
-  test.fail('F01-E12d a rejected lesson is announced on the class list [BUG-004]',async ({ page,context,mobile }) => {
+  test('F01-E12d a rejected lesson is announced on the class list [BUG-004]',async ({ page,context,mobile }) => {
     await teacherSession(context,page);
     await saveLesson(page,{ topic:'Час ван школске године',date:shiftDate(today(),-200),mobile });
     await expectOutbox(page,['rejected']);
@@ -343,7 +356,7 @@ test.describe('F01 lesson with absences',() => {
     await scan(page,'S02 home, dark');
   });
 
-  test.fail('F01-E15b the sync badge tells a screen reader how many entries wait [BUG-009]',async ({ page,context,mobile,guard }) => {
+  test('F01-E15b the sync badge tells a screen reader how many entries wait [BUG-009]',async ({ page,context,mobile,guard }) => {
     guard.allow(OFFLINE_NOISE);
     await teacherSession(context,page);
     await context.setOffline(true);
@@ -381,7 +394,7 @@ test.describe('F01 lesson with absences',() => {
     expect(lessonsFor(data.assignment)).toEqual([]);
   });
 
-  test.fail('F01-N2b a revoked device can be set up again with a new link from the coordinator [BUG-007]',async ({ page,context,request,guard }) => {
+  test('F01-N2b a revoked device can be set up again with a new link from the coordinator [BUG-007]',async ({ page,context,request,guard }) => {
     guard.allow(status(401));
     const data = await teacherSession(context,page);
     const account = await storedAccount(page);
@@ -425,7 +438,7 @@ test.describe('F01 lesson with absences',() => {
     expect(lessonsFor(data.assignment)).toMatchObject([{ topic:'Нови час у ослобођеном термину',period_no:4 }]);
   });
 
-  test.fail('F01-N4b a pupil who left the class does not cost the teacher the whole lesson [BUG-006]',async ({ page,context,mobile,guard }) => {
+  test('F01-N4b a pupil who left the class does not cost the teacher the whole lesson [BUG-006]',async ({ page,context,mobile,guard }) => {
     guard.allow(OFFLINE_NOISE);
     const data = await teacherSession(context,page);
     await context.setOffline(true);
@@ -438,5 +451,7 @@ test.describe('F01 lesson with absences',() => {
     await context.setOffline(false);
     await expect.poll(async () => (await outbox(page))[0].status).not.toBe('pending');
     expect(lessonsFor(data.assignment),'the lesson and the valid absence must be kept').toMatchObject([{ topic:'Час са исписаним учеником',absences:1 }]);
+    await openSync(page);
+    await expect(page.getByText(/Неуписани изостанци.*Ђорђе Џајић/)).toBeVisible();
   });
 });

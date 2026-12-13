@@ -42,6 +42,10 @@ async function apply(client, op, operation) {
     [operation.assignment,op.school,op.year]);
   if (!assignment) throw new Failure(403,'assignment_denied');
 
+  const { rows:[{ future }] } = await client.query(
+    "select $1::date > (statement_timestamp() at time zone 'Europe/Belgrade')::date as future", [operation.date]);
+  if (future) throw new Failure(422,'future_date');
+
   if (operation.type === 'lesson') {
     await client.query(`
       insert into lessons(id,school_year_id,school_id,assignment_id,class_id,group_id,teacher_id,
@@ -49,10 +53,20 @@ async function apply(client, op, operation) {
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [op.id,op.year,op.school,assignment.id,assignment.class_id,assignment.group_id,assignment.actor,
         operation.date,operation.period,operation.block,assignment.shift,operation.topic]);
-    await client.query(`
-      insert into absences(school_year_id,school_id,lesson_id,student_id)
-      select $1,$2,$3,student_id from unnest($4::uuid[]) student_id`, [op.year,op.school,op.id,operation.absences]);
-    return;
+    const skipped = [];
+    for (const student of operation.absences) {
+      await client.query('SAVEPOINT apply_absence');
+      try {
+        await client.query('insert into absences(school_year_id,school_id,lesson_id,student_id) values($1,$2,$3,$4)',
+          [op.year,op.school,op.id,student]);
+      } catch (error) {
+        if (error.code !== '23514' || error.message !== 'Pupil was not enrolled for this lesson') throw error;
+        await client.query('ROLLBACK TO SAVEPOINT apply_absence');
+        skipped.push(student);
+      }
+      await client.query('RELEASE SAVEPOINT apply_absence');
+    }
+    return skipped.length ? skipped : null;
   }
   await client.query(`
     insert into grades(id,school_year_id,school_id,student_id,class_id,subject_id,teacher_id,value,kind,graded_on,note)
@@ -75,7 +89,7 @@ async function ingest(client, op, keys) {
   async function transformed(message, clean, reason) {
     const digest = createHash('sha256').update(message).digest();
     const { rows:[row] } = await client.query(`
-      select status,conflict_reason as reason from app.ingest_transformed_sync_frame($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      select status,conflict_reason as reason,skipped_absences as "skippedAbsences" from app.ingest_transformed_sync_frame($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [...params.slice(0,5),der,params[5],...keys,digest,JSON.stringify(clean),reason]);
     return row;
   }
@@ -106,7 +120,7 @@ async function ingest(client, op, keys) {
           validated.success ? null : 'invalid_operation');
       } else {
         const { rows } = await client.query(`
-          select status,conflict_reason as reason from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          select status,conflict_reason as reason,skipped_absences as "skippedAbsences" from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [...params.slice(0,5),der,params[6],params[5],...keys]);
         [receipt] = rows;
       }
@@ -131,30 +145,42 @@ async function ingest(client, op, keys) {
   await client.query('SAVEPOINT apply_operation');
   let status = 'applied';
   let reason = null;
+  let skippedAbsences = null;
   try {
     await client.query('select app.begin_sync_operation($1,$2,$3,$4)', [op.year,op.id,...keys]);
     await client.query('SET LOCAL ROLE api_staff');
     if (!validated.success) throw new Failure(422,'invalid_operation');
-    await apply(client, op, validated.data);
+    skippedAbsences = await apply(client, op, validated.data) ?? null;
     await client.query('RESET ROLE');
   } catch (error) {
     await client.query('ROLLBACK TO SAVEPOINT apply_operation');
     if (!(error instanceof Failure) && !domainErrors.has(error.code)) throw error;
+    skippedAbsences = null;
     status = error.code === '23P01' ? 'conflict' : 'rejected';
     reason = error.publicCode || (status === 'conflict' ? 'slot_taken' : 'register_rule');
   }
   await client.query('RELEASE SAVEPOINT apply_operation');
-  await client.query('select app.finish_sync_operation($1,$2,$3,$4)', [op.year,op.id,status,reason]);
-  return { id: op.id,status,reason };
+  await client.query('select app.finish_sync_operation($1,$2,$3,$4,$5)', [op.year,op.id,status,reason,skippedAbsences]);
+  return { id: op.id,status,reason,skippedAbsences };
 }
 
 export function syncRoutes(app, prefix, { security, db }) {
   async function push(request, envelopes, expected) {
     const keys = security.authenticate(request);
-    await security.rate(request,'request',keys[0],300);
+    await security.sessionRate(keys);
+    let rateChecked = false;
     for (let attempt = 0; ; attempt++) {
       try {
         return await transaction(db.sync, async client => {
+          if (!rateChecked) {
+            const { rows:[identity] } = await client.query('select * from app.sync_rate_identity($1,$2)',keys)
+              .catch(error => {
+                if (error.code === '28000') return { rows:[] };
+                throw error;
+              });
+            if (identity) await security.identityRate(identity);
+            rateChecked = true;
+          }
           const results = [];
           for (const op of envelopes) {
             if (op.device !== envelopes[0].device) throw new Failure(400,'mixed_devices');

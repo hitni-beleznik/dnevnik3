@@ -111,7 +111,7 @@ test.describe('F02 grade',() => {
     expect(gradesFor(data.students[0].id)).toHaveLength(1);
   });
 
-  test.fail('F02-E6 browser Back with the grade dialog open stays in the register [BUG-005]',async ({ page,context }) => {
+  test('F02-E6 browser Back with the grade dialog open stays in the register [BUG-005]',async ({ page,context }) => {
     await teacherSession(context,page);
     const tab = await context.newPage();
     await tab.goto(origin + '/');
@@ -219,7 +219,7 @@ test.describe('F02 grade',() => {
     });
   });
 
-  test.fail('F02-E12b a grade dated in the future is refused [BUG-003]',async ({ page,context,mobile }) => {
+  test('F02-E12b a grade dated in the future is refused [BUG-003]',async ({ page,context,mobile }) => {
     const data = await teacherSession(context,page);
     await openCard(page,PUPIL);
     await addGrade(page,{ value:5,date:shiftDate(today(),10),mobile });

@@ -38,12 +38,12 @@ export async function sync(account) {
   const device = account.device;
   const pending = (await operations(device)).filter(row => row.status === 'pending').slice(0,25);
   if (pending.length) {
-    const lines = pending.map(({ status,assignment, ...op }) => op);
+    const lines = pending.map(({ status,assignment,reason,skippedAbsences,absenceNames, ...op }) => op);
     const { results } = await api('staff','/sync/push',{ method:'POST',body:{ operations:lines } });
     await db.transaction('rw',db.outbox,async () => {
       for (const result of results) {
         const row = await db.outbox.get(result.id);
-        if (row?.status === 'pending') await db.outbox.update(result.id,{ status:result.status,reason:result.reason });
+        if (row?.status === 'pending') await db.outbox.update(result.id,{ status:result.status,reason:result.reason,skippedAbsences:result.skippedAbsences });
       }
     });
   }
@@ -66,4 +66,23 @@ export async function subscribeToPush(plane) {
     await registration.pushManager.subscribe({ userVisibleOnly:true,applicationServerKey:fromBase64url(publicKey) });
   await api(plane,'/push-subscriptions',{ method:'POST',body:subscription.toJSON() });
   return true;
+}
+
+export async function currentPush(plane) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+  const registration = await navigator.serviceWorker.getRegistration();
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return false;
+  const { subscribed } = await api(plane,'/push-subscriptions/status',{
+    method:'POST',body:{ endpoint:subscription.toJSON().endpoint },
+  });
+  return subscribed;
+}
+
+export async function disablePush(plane) {
+  const registration = await navigator.serviceWorker.getRegistration();
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return;
+  await api(plane,'/push-subscriptions',{ method:'DELETE',body:{ endpoint:subscription.toJSON().endpoint } });
+  await subscription.unsubscribe();
 }

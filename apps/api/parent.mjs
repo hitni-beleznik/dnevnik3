@@ -14,7 +14,8 @@ export function approvedPushEndpoint(value, test = process.env.DEMO_TEST_PUSH ==
 }
 
 const preferences = z.strictObject({ email_mode:z.enum(['off','instant','daily']), push_enabled:z.boolean() });
-const subscription = z.strictObject({ endpoint:z.url().max(2048),keys:z.strictObject({
+const endpointInput = z.strictObject({ endpoint:z.url().max(2048) });
+const subscription = endpointInput.extend({ keys:z.strictObject({
   p256dh:z.base64url().length(87),auth:z.base64url().length(22),
 }) });
 const justification = z.strictObject({ school:uuid,year:uuid,absence:uuid,
@@ -28,6 +29,15 @@ export function pushRoutes(app,prefix,{ security,redis }) {
     if (!keys) throw new Failure(503,'push_unavailable');
     return { publicKey:keys.publicKey };
   }));
+  app.post(prefix+'/push-subscriptions/status',body(endpointInput),request=>security.run(request,async client => {
+    const { rowCount } = await client.query(
+      'select 1 from push_subscriptions where user_id=app.current_user() and endpoint=$1',[request.body.endpoint]);
+    return { subscribed:rowCount > 0 };
+  }));
+  app.delete(prefix+'/push-subscriptions',body(endpointInput),request=>security.run(request,async client => {
+    await client.query('delete from push_subscriptions where user_id=app.current_user() and endpoint=$1',[request.body.endpoint]);
+    return { subscribed:false };
+  },{ write:true }));
   app.post(prefix+'/push-subscriptions',body(subscription),request=>security.run(request,async client => {
     const input = request.body;
     if (!approvedPushEndpoint(input.endpoint)) throw new Failure(422,'push_endpoint_unavailable');

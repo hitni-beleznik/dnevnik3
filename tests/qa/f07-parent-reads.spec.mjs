@@ -1,6 +1,6 @@
 // F07 — Parent checks grades and absences (S01 -> S16 -> S17 -> S18), read from the standby.
 import { test,expect,origin,parentOrigin,OFFLINE_NOISE,status,seedTeacher,seedGuardian,makeSession,seedGrade,seedLesson,
-  authenticator,parentSignIn,storedAccount,PARENT_SECURITY_403,sql,one,today,shiftDate,display,scan,expectNoSideScroll,tabTo } from './support/qa.mjs';
+  authenticator,parentSignIn,storedAccount,sql,one,today,shiftDate,display,scan,expectNoSideScroll,tabTo } from './support/qa.mjs';
 
 const CHILD = 'Ђорђе Џајић';
 const chip = (page,value) => page.getByLabel(new RegExp('^Оцена ' + value + ', ')).filter({ visible:true });
@@ -51,7 +51,6 @@ test.describe('F07 parent reads',() => {
   });
 
   test('F07-H2 returning parent signs in with the passkey alone',async ({ page,context,guard }) => {
-    guard.allow(PARENT_SECURITY_403);
     await family(context,page);
     await page.getByRole('button',{ name:'Безбедност' }).click();
     await page.getByRole('button',{ name:'Одјави се' }).click();
@@ -104,7 +103,7 @@ test.describe('F07 parent reads',() => {
   });
 
   test('F07-E4 two tabs show the same data; signing out in one closes the other',async ({ page,context,guard }) => {
-    guard.allow(status(401),PARENT_SECURITY_403);
+    guard.allow(status(401));
     await family(context,page);
     const second = await context.newPage();
     await second.goto(parentOrigin + '/?plane=parent');
@@ -125,7 +124,7 @@ test.describe('F07 parent reads',() => {
     expect(one('select count(*)::int as total from sessions where user_id=$1',[data.guardian.parent]).total).toBe(1);
   });
 
-  test.fail('F07-E6 browser Back from a subject returns to the subject list [BUG-005]',async ({ page,context }) => {
+  test('F07-E6 browser Back from a subject returns to the subject list [BUG-005]',async ({ page,context }) => {
     await family(context,page);
     const tab = await context.newPage();
     await tab.goto(parentOrigin + '/?plane=parent');
@@ -367,7 +366,7 @@ test.describe('F07 parent reads',() => {
     expect(await page.evaluate(async id => (await fetch('/papi/v1/children/' + id + '/grades')).status,data.child)).toBe(404);
   });
 
-  test.fail('F07-N4c after the link is switched off the parent is told why, and the page stops asking for the old child [BUG-018]',async ({ page,context,guard }) => {
+  test('F07-N4c after the link is switched off the parent is told why, and the page stops asking for the old child [BUG-018]',async ({ page,context,guard }) => {
     guard.allow(status(404));
     const data = await family(context,page);
     sql('update guardians set access_enabled=false where user_id=$1',[data.guardian.parent]);

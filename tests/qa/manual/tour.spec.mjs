@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync,mkdirSync,writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { test,expect,origin,parentOrigin,mailpit,authenticator,makeSession,compose,demo,OFFLINE_NOISE,status,PARENT_SECURITY_403 } from '../support/qa.mjs';
+import { test,expect,origin,parentOrigin,mailpit,authenticator,makeSession,compose,demo,OFFLINE_NOISE,status } from '../support/qa.mjs';
 
 const folder = resolve('test-results/qa/manual');
 const leftovers = resolve(folder,'latin-leftovers.txt');
@@ -105,7 +105,7 @@ test('manual tour of every screen, both scripts',async ({ page,context,browser,r
   await page.getByRole('button',{ name:'Ћирилица' }).click();
   await page.getByRole('tab',{ name:'Изостанци' }).click();
   await both(page,'s06-card-absences');
-  await page.getByRole('button',{ name:'Синхронизација' }).click();
+  await page.getByRole('button',{ name:/^Синхронизација/ }).click();
   await both(page,'s43-sync');
   await page.getByRole('button',{ name:'Назад' }).click();
   await context.setOffline(true);

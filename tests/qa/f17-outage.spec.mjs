@@ -205,7 +205,7 @@ test.describe('F17 outage',() => {
     const yesterday = shiftDate(today(),-1);
     await saveLesson(page,{ topic:'Јучерашњи час унет данас',date:yesterday,mobile });
     await page.clock.setFixedTime(new Date(Date.now() + 6*86400000));
-    await saveLesson(page,{ topic:'Шести дан без мреже',period:2,date:today(),mobile });
+    await saveLesson(page,{ topic:'Шести дан без мреже',period:2,date:yesterday,mobile });
     expect((await outbox(page)).map(op => op.status)).toEqual(['pending','pending']);
     await page.clock.setFixedTime(new Date(Date.now() + 8*86400000));
     await openLesson(page);
@@ -218,7 +218,7 @@ test.describe('F17 outage',() => {
     await page.clock.setFixedTime(new Date());
     await context.setOffline(false);
     await expectOutbox(page,['applied','applied'],30000);
-    expect(lessonsFor(data.assignment).map(lesson => lesson.date).sort()).toEqual([yesterday,today()].sort());
+    expect(lessonsFor(data.assignment).map(lesson => lesson.date).sort()).toEqual([yesterday,yesterday]);
   });
 
   test('F17-E13 the sync screen fits a 320 px wide phone',async ({ page,context,mobile,guard,shot }) => {
@@ -238,7 +238,7 @@ test.describe('F17 outage',() => {
   test('F17-E14 the sync screen with the keyboard only',async ({ page,context,guard }) => {
     guard.allow(...OUTAGE);
     await teacherSession(context,page);
-    await tabTo(page,page.getByRole('button',{ name:'Синхронизација' }));
+    await tabTo(page,page.getByRole('button',{ name:/^Синхронизација/ }));
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading',{ name:'Синхронизација' })).toBeVisible();
     await tabTo(page,page.getByRole('button',{ name:'Понови' }));

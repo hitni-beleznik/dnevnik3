@@ -94,7 +94,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
     await page.getByRole('radio',{ name:mobile?'4':'5',exact:true }).check();
     await picture(page,info.project.name,'04-offline-grade');
     await page.getByRole('button',{ name:'Сачувај оцену' }).click();
-    await page.getByRole('button',{ name:'Синхронизација' }).click();
+    await page.getByRole('button',{ name:/^Синхронизација/ }).click();
     await expect(page.getByText('Чека слање',{ exact:true })).toHaveCount(2);
     await picture(page,info.project.name,'05-queued');
   } finally {

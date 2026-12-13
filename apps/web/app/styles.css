@@ -9,7 +9,7 @@ button:hover { background:var(--color-surface); }
 button:disabled { opacity:.5; cursor:not-allowed; }
 button.primary { background:var(--color-accent); border-color:var(--color-accent); color:var(--color-on-accent); }
 button.primary:hover { background:var(--color-accent-hover); }
-button.danger { background:var(--color-danger); border-color:var(--color-danger); color:white; white-space:nowrap; }
+button.danger { background:var(--color-danger); border-color:var(--color-danger); color:var(--color-on-danger); white-space:nowrap; }
 button.plain,button.back { background:transparent; border-color:transparent; }
 button.back { padding-left:0; color:var(--color-accent); }
 button.square { width:44px; padding:0; }
@@ -109,7 +109,8 @@ thead th { position:sticky; top:0; white-space:nowrap; background:var(--color-bg
   .top-inner { gap:2px; padding:4px 8px; }
   .brand { font-size:.875rem; }
   .school { display:none; }
-  .sync span { display:none; }
+  .sync { gap:3px; padding-inline:5px; font-size:.7rem; }
+  .sync svg { width:13px; flex:none; }
   .sync { min-width:44px; justify-content:center; }
   .panel,.login { padding:15px; }
   .pupils { grid-template-columns:repeat(2,minmax(0,1fr)); }

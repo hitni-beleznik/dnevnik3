@@ -1,6 +1,6 @@
 // PSR — Parent self-removal (Безбедност -> „Уклони мој налог”): guardianship, devices, sessions,
 // passkeys, push subscriptions and the parent's own messages go; pupil records never do.
-import { test,expect,origin,parentOrigin,OFFLINE_NOISE,PARENT_SECURITY_403,status,seedTeacher,seedGuardian,acceptedGuardian,reinvite,makeSession,seedGrade,seedLesson,
+import { test,expect,origin,parentOrigin,OFFLINE_NOISE,status,seedTeacher,seedGuardian,acceptedGuardian,reinvite,makeSession,seedGrade,seedLesson,
   authenticator,parentSignIn,storedAccount,fakePush,sql,one,scan,expectNoSideScroll,tabTo } from './support/qa.mjs';
 
 const CHILD = 'Ђорђе Џајић';
@@ -50,7 +50,6 @@ async function openRemoval(page) {
 
 test.describe('PSR parent self-removal',() => {
   test.use({ baseURL:parentOrigin });
-  test.beforeEach(({ guard }) => { guard.allow(PARENT_SECURITY_403); });
 
   test('PSR-H1 the parent removes the account; everything of the parent goes, the pupil\'s records stay',async ({ page,context,request,guard,shot }) => {
     guard.allow(status(401));

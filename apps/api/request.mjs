@@ -26,22 +26,31 @@ export function security({ plane, redis, db }) {
     }
     return [session, secret];
   }
-  async function rate(request, name, account, limit, seconds = 60) {
-    const identifiers = ['source:' + request.ip];
-    if (account) identifiers.push('account:' + account);
-    for (const id of identifiers) {
-      const key = 'rate:' + plane + ':' + name + ':' + hash(id).toString('hex');
-      let count;
-      try {
-        count = await redis.eval(
-          'local n=redis.call("INCR",KEYS[1]); if n==1 then redis.call("EXPIRE",KEYS[1],ARGV[1]); end; return n',
-          { keys: [key], arguments: [String(seconds)] });
-      } catch {
-        throw new Failure(503, 'rate_service_unavailable');
-      }
-      if (count === limit + 1) console.warn(JSON.stringify({ event: 'rate_limit', plane, action: name }));
-      if (count > limit) throw new Failure(429, 'rate_limited');
+  async function rate(name, identifier, limit, seconds = 60) {
+    const key = 'rate:' + plane + ':' + name + ':' + hash(identifier).toString('hex');
+    let count;
+    try {
+      count = await redis.eval(
+        'local n=redis.call("INCR",KEYS[1]); if n==1 then redis.call("EXPIRE",KEYS[1],ARGV[1]); end; return n',
+        { keys: [key], arguments: [String(seconds)] });
+    } catch {
+      throw new Failure(503, 'rate_service_unavailable');
     }
+    if (count === limit + 1) console.warn(JSON.stringify({ event: 'rate_limit', plane, action: name }));
+    if (count > limit) throw new Failure(429, 'rate_limited');
+  }
+  async function publicRate(request, name, identifier, limit) {
+    // The proxy may see an entire school as one source. Keep a coarse ceiling
+    // for anonymous traffic and apply the tighter limit to a credential or link.
+    await rate(name + ':source', request.ip, 3000);
+    if (identifier) await rate(name + ':credential', identifier, limit);
+  }
+  const sessionRate = keys => rate('request:session', keys.join('.'), 300);
+  async function identityRate({ user_id,device_id }) {
+    await Promise.all([
+      rate('request:account', user_id, 300),
+      rate('request:device', device_id, 300),
+    ]);
   }
   const replayBudget = z.coerce.number().int().min(0).parse(process.env.STANDBY_REPLAY_BUDGET_BYTES ?? 1048576);
   async function standby(client) {
@@ -52,13 +61,15 @@ export function security({ plane, redis, db }) {
   }
   async function run(request, work, { write = false, credential = false } = {}) {
     const keys = authenticate(request);
-    await rate(request, 'request', keys[0], 300);
+    await sessionRate(keys);
     const useStandby = plane === 'parent' && !write;
     const pool = credential ? (useStandby ? db.authStandby : db.auth) : (useStandby ? db.standby : db.main);
     return transaction(pool, async client => {
       if (useStandby) await standby(client);
       if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
       else await client.query('select app.begin_request($1,$2)', keys);
+      const { rows:[identity] } = await client.query('select app.current_user() as user_id,app.request_device() as device_id');
+      await identityRate(identity);
       if (plane === 'staff' && !credential) {
         const { rows: [permission] } = await client.query('select app.is_staff_anywhere() as allowed');
         if (!permission.allowed) throw new Failure(403, 'staff_required');
@@ -71,5 +82,5 @@ export function security({ plane, redis, db }) {
     reply.header('set-cookie', cookie + '=' + value +
       '; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=' + seconds);
   }
-  return { authenticate, rate, run, setCookie, standby };
+  return { authenticate, publicRate, rate, sessionRate, identityRate, run, setCookie, standby };
 }

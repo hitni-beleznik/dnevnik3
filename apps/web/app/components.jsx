@@ -153,9 +153,8 @@ export function AbsenceList({ t,absences }) {
   </li>)}</ul> : <p className="muted">{t('Нема уписаних изостанака.')}</p>;
 }
 
-export function GradeDialog({ t,entry,student,onSave }) {
+export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
   const [value,setValue] = useState(0);
-  const [open,setOpen] = useState(false);
   const [busy,setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
@@ -163,10 +162,10 @@ export function GradeDialog({ t,entry,student,onSave }) {
     setBusy(true);
     try {
       if (await onSave({ type:'grade',assignment:entry.id,student:student.id,date:form.get('date'),kind:form.get('kind'),
-        value,note:form.get('note') || undefined })) setOpen(false);
+        value,note:form.get('note') || undefined })) onOpenChange(false);
     } finally { setBusy(false); }
   }
-  return <Dialog.Root open={open} onOpenChange={next => { if (!busy) { setOpen(next); if (next) setValue(0); } }}>
+  return <Dialog.Root open={open} onOpenChange={next => { if (!busy) { onOpenChange(next); if (next) setValue(0); } }}>
     <Dialog.Trigger className="primary"><Plus size={18}/>{t('Додај оцену')}</Dialog.Trigger>
     <Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="dialog">
       <Dialog.Title>{t('Нова оцена')}</Dialog.Title>
