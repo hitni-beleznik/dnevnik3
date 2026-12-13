@@ -30,16 +30,16 @@ function actor(row) {
   return row.first_name?[row.first_name,row.last_name].join(' '):'Систем / други налог';
 }
 
-function DiffView({t,payload}) {
+export function DiffView({t,payload,fieldLabels=fields,display=label}) {
   const [before,after]=payload??[];
   const keys=Array.from(new Set([...Object.keys(before??{}),...Object.keys(after??{})]))
-    .filter(key=>before?.[key]!==after?.[key]&&fields[key]);
+    .filter(key=>before?.[key]!==after?.[key]&&Object.hasOwn(fieldLabels,key));
   if (!keys.length) return <p>{t('Нема доступних детаља ове измене.')}</p>;
   return <table className="office-table audit-diff">
     <thead><tr>{['Поље','Пре','После'].map(title=><th key={title} scope="col">{t(title)}</th>)}</tr></thead>
-    <tbody>{keys.map(key=><tr key={key}><th scope="row">{t(fields[key])}</th>
-      <td data-label={t('Пре')}><del>{t(label(before?.[key],key))}</del></td>
-      <td data-label={t('После')}><ins>{t(label(after?.[key],key))}</ins></td></tr>)}</tbody>
+    <tbody>{keys.map(key=><tr key={key}><th scope="row">{t(fieldLabels[key])}</th>
+      <td data-label={t('Пре')}><del>{t(display(before?.[key],key))}</del></td>
+      <td data-label={t('После')}><ins>{t(display(after?.[key],key))}</ins></td></tr>)}</tbody>
   </table>;
 }
 

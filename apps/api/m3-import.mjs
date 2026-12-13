@@ -206,8 +206,9 @@ function batchRecord(kind,input,refs) {
       const item=refs.codebook.get(input.code);
       if (!item) bad('codebook_code');
       if (refs.subjects.some(row=>row.name===item.name)) return;
-      refs.subjects.push(item);
-      return item;
+      const subject={...item,short:item.short??item.code,short_name:item.short??item.code};
+      refs.subjects.push(subject);
+      return subject;
     }
     case 'groups': {
       const room=classId(refs.rooms,input.class);
@@ -229,8 +230,7 @@ function batchRecord(kind,input,refs) {
 
 async function applyBatch(client,{school,year},kind,records,refs) {
   if (kind==='subjects') {
-    const {rows:[row]}=await client.query(`select entries from codebook_versions where codebook='subjects'
-      order by published_on desc,version desc limit 1`);
+    const {rows:[row]}=await client.query('select app.subject_codebook($1,$2) as entries',[school,year]);
     refs.codebook=new Map((Array.isArray(row?.entries)?row.entries:[]).map(entry=>[entry.code,entry]));
   }
   const pending=[];

@@ -3,7 +3,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { liveQuery } from 'dexie';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { fallbackLogin,api,bindStaffSession,currentPush,disablePush,login,renewGrant,sharedWrite,subscribeToPush,sync } from './client.mjs';
+import { fallbackLogin,api,bindStaffSession,currentPush,disablePush,finishEid,login,renewGrant,sharedWrite,startEid,subscribeToPush,sync } from './client.mjs';
 import { db,forgetAccount,operations,queue,save,saved } from './local.mjs';
 import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
@@ -18,6 +18,7 @@ import { FallbackForm,FallbackSetup } from './m3-totp.jsx';
 import { ClassOffice,Consultations,ChildNotifications } from './m3-class.jsx';
 import { StudentData } from './m4-card.jsx';
 import { SchoolContext } from './m4-context.jsx';
+import { Oversight } from './m5-oversight.jsx';
 import { SchoolOffice } from './m3-office.jsx';
 
 const identity = text => text;
@@ -79,6 +80,8 @@ export default function Register() {
   const [savedEntry,setSavedEntry] = useState('');
   const syncFlight = useRef(false);
   const officeResource=useResource('staff',account&&plane==='staff'&&snapshot?.office?'/school-office':null);
+  const oversight=useResource('staff',account&&plane==='staff'?'/oversight':null);
+  const eid=useResource('staff',ready&&plane==='staff'?'/auth/eid':null);
   const [schoolChoice,setSchoolChoice]=useState('');
   const [yearChoice,setYearChoice]=useState('');
   const [classChoice,setClassChoice]=useState('');
@@ -156,6 +159,19 @@ export default function Register() {
           setSnapshot(await saved('snapshot:' + previous.user));
           setOutbox(await operations(previous.device));
         }
+      }
+      if (active && current==='staff' && url.searchParams.get('eid')==='1') {
+        history.replaceState(history.state,'','/');
+        try {
+          const result=await finishEid(url.searchParams.get('code'),url.searchParams.get('state'));
+          if (result.linked) {
+            navigate({view:'security'},{replace:true});
+            setMessage('еИД је повезан са налогом.');
+          } else {
+            setSnapshot(undefined);
+            setAccount(result);
+          }
+        } catch {setMessage('еИД пријава није довршена. Покушајте поново.');}
       }
       if (active) setReady(true);
     }
@@ -408,15 +424,19 @@ export default function Register() {
           {shared && <><p className="muted">{t('Пријава траје до два сата. После десет минута без активности бићете одјављени.')}</p>
             {link && <p>{t('За нови приступни кључ користите телефон или безбедносни кључ.')}</p>}</>}
           <button className="primary" disabled={busy} onClick={()=>signIn()}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Пријави ме')}</button>
+          {eid.data?.enabled&&!link&&<button disabled={busy} onClick={()=>startEid('login')
+            .catch(()=>setMessage('еИД пријава није доступна.'))}>{t('Пријави ме преко еИД')}</button>}
           {plane==='staff'&&!link&&<FallbackForm t={t} busy={busy} onSignIn={signIn}/>}
           <details><summary>{t('Телефон без Google услуга')}</summary>
-            <p>{t('У подешавањима телефона изаберите управљач приступним кључевима, на пример Proton Pass. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
+            <p>{t('У подешавањима телефона изаберите управљач приступним кључевима. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
+            <p>{t('Ако Google Password Manager прикаже „Your passkeys aren’t unlocked”, опција „Reset passkeys” брише приступне кључеве сачуване на том Google налогу. Изаберите је само ако тамо немате друге кључеве.')}</p>
+            <p>{t('Ако већ имате кључеве, у подешавањима Android телефона отворите Лозинке, приступни кључеви и налози → Жељена услуга и изаберите Proton Pass или Bitwarden.')}</p>
           </details>
           <a href={plane==='staff'?(origins.parent || '') + '/?plane=parent':(origins.staff || '') + '/'}>{t(plane==='staff'?'Пријава за родитеље':'Пријава за наставнике')}</a>
         </section> : <>
           {offline && plane==='staff' && (account.shared ? <div className="notice" role="status">{t('На дељеном рачунару је за упис потребна веза.')}</div> :
             <OfflineNotice t={t} serverDown={typeof navigator !== 'undefined' && navigator.onLine}/>)}
-          {view==='security' ? <Security t={t} plane={plane} account={account} onBack={()=>back({ view:'home' })} logout={logout} onClosed={async text => {
+          {view==='security' ? <Security t={t} plane={plane} account={account} eid={eid.data?.enabled} onBack={()=>back({ view:'home' })} logout={logout} onClosed={async text => {
               if (!account.shared) {
                 await db.state.delete('account:' + plane);
                 if (plane==='parent') await db.state.delete('key:parent');
@@ -436,6 +456,9 @@ export default function Register() {
                 setOutbox(await operations(account.device));
               }
             }}/> :
+            ['region','national','national-calendar','codebooks','school-codebooks'].includes(view) ?
+              <Oversight key={view} t={t} view={view} navigate={navigate} onBack={homeBack} context={context}
+                school={allSchools.find(item=>item.id===context.school)}/> :
             (view==='office'||view.startsWith('office-')) ? <SchoolOffice t={t} view={view} navigate={navigate} onBack={homeBack} context={context} resource={officeResource} latin={latin}/> :
             view==='consultations' ? <Consultations t={t} onBack={homeBack}/> :
             assignment && view==='class-office' ? <ClassOffice {...screen}/> :
@@ -477,7 +500,7 @@ export default function Register() {
               <RecordsTabs t={t} grades={[...pendingStudentGrades,...(card?.grades ?? []).filter(row=>!row.deleted_at)]} absences={card?.absences ?? []} studentData={<StudentData key={student.id} t={t} pupil={student}/>}/>
               <GradeHistory {...screen} grades={card?.grades??[]}/>
             </> : <Overview t={t} admin={snapshot.admin} office={snapshot.office} assignments={schoolAssignments.filter(row=>(!context.classId||row.class_id===context.classId)&&(!context.subject||row.subject_id===context.subject))} rosters={snapshot.rosters}
-              onStaffView={next=>navigate({ view:next })}
+              oversight={oversight.data} onStaffView={next=>navigate({ view:next })}
               onSelect={(entry,next)=>navigate({ view:next,selected:entry.id })}/>
           }
         </>}
@@ -556,7 +579,7 @@ function displayTimestamp(value) {
   return displayDate(date) + ' · ' + time;
 }
 
-function Security({ t,plane,account,onBack,logout,onClosed }) {
+function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
   const [sessions,setSessions] = useState([]);
   const [devices,setDevices] = useState([]);
   const [alerts,setAlerts] = useState([]);
@@ -611,6 +634,10 @@ function Security({ t,plane,account,onBack,logout,onClosed }) {
       {push.notice && <p role="status">{t(push.notice)}</p>}
       <button disabled={push.busy} onClick={push.toggle}>
         {t(push.on ? 'Искључи обавештења о пријави' : 'Укључи обавештења о пријави')}</button></section>}
+    {eid&&!account.shared&&<section className="panel stack"><h2>{t('Електронски идентитет')}</h2>
+      <button onClick={()=>startEid('link').catch(()=>setStatus('За повезивање еИД пријавите се приступним кључем.'))}>
+        {t('Повежи еИД са налогом')}</button>
+    </section>}
     {plane==='staff'&&!account.shared&&<FallbackSetup t={t}/>}
     <QuietHours t={t} plane={plane}/>
     {plane==='parent' && !account.learner && <section className="panel"><h2>{t('Родитељски налог')}</h2>

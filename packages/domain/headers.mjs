@@ -1,3 +1,4 @@
+export const jispBodyLimit = 8 * 1024 * 1024;
 export const apiBodyLimit = 131072;
 export const photoBodyLimit = 700000;
 export const apiCsp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";

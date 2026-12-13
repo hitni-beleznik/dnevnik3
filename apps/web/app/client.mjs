@@ -47,6 +47,22 @@ export async function login(plane,link,invite,shared = false) {
   return account;
 }
 
+export async function startEid(mode) {
+  const {url}=await api('staff','/auth/eid/start',{method:'POST',body:{mode}});
+  location.assign(url);
+}
+
+export async function finishEid(code,state) {
+  const device=await newDevice();
+  const account=await api('staff','/auth/eid/finish',{method:'POST',body:{
+    code,state,device:device.id,publicKey:device.publicKey,proof:await sign(device.key,state),
+  }});
+  if (account.linked) return account;
+  sharedDevices.set(account,{device,seq:0,pending:null});
+  await api('staff','/devices',{method:'POST',session:account.session,body:{device:device.id,publicKey:device.publicKey}});
+  return account;
+}
+
 export async function renewGrant(account) {
   const device = await deviceFor('staff',account.user);
   const grant = await api('staff','/devices',{

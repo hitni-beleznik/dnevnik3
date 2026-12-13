@@ -5,15 +5,19 @@ const queries = {
       select * from app.dashboard_grade_tally($1,$2,$3,least($4::date,$5::date),$6)
     ), minimum as materialized (
       select a.class_id,a.subject_id,a.group_id,c.label,s.name as subject,
-        coalesce(case when sch.level<>'primary' and settings.value ~ '^[1-9][0-9]?$' then settings.value::int end,
-          case when curriculum.weekly_hours=1 then 2 else 4 end) as required
+        coalesce(case when adoption.version_id is not null then
+          (app.grade_requirement(a.school_id,c.school_year_id,c.program_id,c.grade_level,s.id)->>'minimum')::int end,
+          case when sch.level<>'primary' and legacy.entries->>rule.key ~ '^[1-9][0-9]?$'
+            then (legacy.entries->>rule.key)::int end,(defaults.entries->>rule.key)::int) as required
       from teaching_assignments a join classes c on c.id=a.class_id
       join subjects s on s.id=a.subject_id join schools sch on sch.id=a.school_id
-      left join curriculum_items curriculum on (curriculum.school_id,curriculum.program_id,curriculum.grade_level,curriculum.subject_id)
+      left join app.school_codebooks adoption on (adoption.school_id,adoption.year_id)=(a.school_id,c.school_year_id)
+      left join curriculum_items i on (i.school_id,i.program_id,i.grade_level,i.subject_id)
         =(a.school_id,c.program_id,c.grade_level,s.id)
-      left join codebook_versions cb on cb.id=curriculum.codebook_version_id
-      left join lateral (select cb.entries->>case when curriculum.weekly_hours=1 then 'minimum_grades_one_hour'
-        else 'minimum_grades_per_term' end as value) settings on true
+      left join codebook_versions legacy on legacy.id=i.codebook_version_id
+      join codebook_versions defaults on defaults.codebook='grade_minimum' and defaults.version='1'
+      cross join lateral (select case when i.weekly_hours=1 then 'minimum_grades_one_hour'
+        else 'minimum_grades_per_term' end as key) rule
       where a.school_id=$1 and c.school_year_id=$2 and s.graded_numerically and (sch.level<>'primary' or c.grade_level<>1)
     )
     select distinct m.label,m.subject,p.id as pupil,p.first_name,p.last_name,coalesce(t.total,0) as total,m.required

@@ -13,6 +13,9 @@ import { staffRoutes } from './staff.mjs';
 import { messageRoutes } from './messaging.mjs';
 import { photoRoutes } from './m4-card.mjs';
 import { registerOfficeRoutes } from './m4-office.mjs';
+import { eidRoutes } from './m5-eid.mjs';
+import { jispRoutes } from './m5-jisp.mjs';
+import { oversightRoutes } from './m5-oversight.mjs';
 import { syncRoutes } from './sync.mjs';
 
 const plane = process.env.PLANE;
@@ -93,6 +96,9 @@ photoRoutes(app,prefix,config);
 if (plane === 'staff') {
   staffRoutes(app,prefix,config);
   registerOfficeRoutes(app,prefix,config);
+  eidRoutes(app,prefix,config);
+  jispRoutes(app,prefix,config);
+  oversightRoutes(app,prefix,config);
   syncRoutes(app,prefix,config);
 } else {
   parentRoutes(app,prefix,config);

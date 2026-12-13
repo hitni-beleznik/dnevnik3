@@ -15,12 +15,14 @@ export function Back({ t,onClick }) {
   return <button type="button" className="back" onClick={onClick}><ArrowLeft size={17}/>{t('Назад')}</button>;
 }
 
-export function Overview({ t,assignments,rosters,admin,office,onSelect,onStaffView }) {
+export function Overview({ t,assignments,rosters,admin,office,oversight,onSelect,onStaffView }) {
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
     {!assignments.length && <div className="panel">{t(office?'Послови школе су у одељку Управа школе.':'Још немате одељења. Координатор школе вас додаје.')}</div>}
     <div className="actions">
+      {oversight?.regions.length>0&&<button onClick={()=>onStaffView('region')}>{t('Преглед школске управе')}</button>}
+      {oversight?.ministry&&<button onClick={()=>onStaffView('national')}>{t('Преглед Министарства')}</button>}
       {office&&<button onClick={()=>onStaffView('office')}>{t('Управа школе')}</button>}
       {assignments.length>0&&<button onClick={()=>onStaffView('consultations')}>{t('Термини за разговор')}</button>}
       <button onClick={()=>onStaffView('discipline')}>{t('Дисциплински поступци')}</button>

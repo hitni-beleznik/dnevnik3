@@ -7,9 +7,10 @@ export function SchoolContext({t,context,schools,years,classes,subjects,onChange
   if (!schools.length) return <span className="school">{t('Школски регистар')}</span>;
   const selected=schools.find(row=>row.id===context.school);
   return <div className="school-context">
-    <button className="plain context-button" aria-expanded={open} aria-label={t('Школа, година и одељење')}
+    <button className="plain context-button" aria-expanded={open} title={t(selected?.name??'Школа')} aria-label={t('Школа, година и одељење')}
       onClick={()=>setOpen(!open)}>{t(selected?.name??'Школа')}</button>
     {open&&<div className="panel stack context-options">
+      <strong className="context-school-name">{t(selected?.name??'Школа')}</strong>
       <Select t={t} name="school-context" label="Школа" items={schools.map(row=>[row.id,row.name])}
         value={context.school??''} onChange={event=>{context.setSchool(event.target.value);onChange();}} wrap/>
       <Select t={t} name="year-context" label="Школска година" items={years.map(row=>[row.id,row.label])}

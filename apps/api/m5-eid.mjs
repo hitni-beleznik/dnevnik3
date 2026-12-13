@@ -1,0 +1,144 @@
+import { createPublicKey,randomUUID,verify } from 'node:crypto';
+import { z } from 'zod';
+import { uuid } from '../../packages/domain/write.mjs';
+import { rawToDer } from '../../packages/sync/signature.mjs';
+import { deviceKey } from './auth.mjs';
+import { transaction } from './db.mjs';
+import { Failure,hash,randomToken,token } from './request.mjs';
+import { body,noInput } from './routes.mjs';
+
+const denied=()=>new Failure(401,'sign_in_failed');
+const cookieName='__Host-dnevnik3-eid';
+const ttl=300;
+const claims=z.object({iss:z.string(),sub:z.string().min(1).max(255),aud:z.union([z.string(),z.array(z.string())]),
+  azp:z.string().optional(),exp:z.number().int(),iat:z.number().int(),nbf:z.number().int().optional(),nonce:token});
+const finish=z.strictObject({state:token,code:z.string().min(1).max(2048),device:uuid,
+  publicKey:z.base64url().max(200),proof:z.base64url().length(86)});
+
+function endpoint(value,test) {
+  const url=new URL(value);
+  if ((url.protocol!=='https:'&&!test)||url.username||url.password||url.hash) throw new Error('eid_endpoint_invalid');
+  return url.href;
+}
+
+export function oidcProvider(env,origin) {
+  const test=env.DEMO_TEST_EID==='1'&&env.DEMO_TEST_PUSH==='1';
+  const client=env.D3_EID_CLIENT_ID;
+  if (!client) throw new Error('eid_client_id_required');
+  const issuer=endpoint(env.D3_EID_ISSUER,test).replace(/\/$/u,'');
+  const auth=endpoint(env.D3_EID_AUTHORIZE,test);
+  const exchange=endpoint(env.D3_EID_TOKEN,test);
+  const redirect=new URL('/?eid=1',origin).href;
+  const key=createPublicKey(Buffer.from(env.D3_EID_PUBLIC_KEY,'base64'));
+  if (key.asymmetricKeyType!=='rsa'||key.asymmetricKeyDetails.modulusLength<2048) throw new Error('eid_rsa_key_required');
+  return {
+    authorization({state,verifier,nonce}) {
+      const url=new URL(auth);
+      const params={client_id:client,redirect_uri:redirect,response_type:'code',scope:'openid',
+        state,nonce,code_challenge:hash(verifier).toString('base64url'),code_challenge_method:'S256',prompt:'login'};
+      for (const [k,v] of Object.entries(params)) url.searchParams.set(k,v);
+      return url.href;
+    },
+    async identity(code,{verifier,nonce}) {
+      try {
+        const form=new URLSearchParams({grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:redirect,client_id:client});
+        if (env.D3_EID_CLIENT_SECRET) form.set('client_secret',env.D3_EID_CLIENT_SECRET);
+        const response=await fetch(exchange,{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(6000)});
+        if (!response.ok) throw denied();
+        const {id_token}=await response.json();
+        if (typeof id_token!=='string'||id_token.length>12000) throw denied();
+        const parts=id_token.split('.');
+        if (parts.length!==3||!parts.every(part=>/^[A-Za-z0-9_-]+$/u.test(part))) throw denied();
+        const [header,payload,signature]=parts;
+        const parse=part=>JSON.parse(Buffer.from(part,'base64url'));
+        const jose=parse(header);
+        if (jose.alg!=='RS256'||jose.crit!==undefined||
+          !verify('RSA-SHA256',Buffer.from(header+'.'+payload),key,Buffer.from(signature,'base64url'))) throw denied();
+        const identity=claims.parse(parse(payload));
+        const audience=[identity.aud].flat();
+        const now=Math.floor(Date.now()/1000);
+        if (identity.iss!==issuer||identity.nonce!==nonce||!audience.includes(client)||
+          ((audience.length!==1||identity.azp!==undefined)&&identity.azp!==client)||
+          identity.exp<=now||identity.iat>now+30||identity.iat<now-ttl||
+          (identity.nbf??0)>now) throw denied();
+        return hash(JSON.stringify(['oidc',issuer,identity.sub]));
+      } catch { throw denied(); }
+    },
+  };
+}
+
+// A dedicated TLS listener must verify the configured qualified CA and apply
+// certificate policy and revocation checks before calling this adapter.
+export function qualifiedCertificateProvider(validateCertificate) {
+  return {
+    async identity(socket) {
+      if (!socket?.encrypted||!socket.authorized) throw denied();
+      const certificate=socket.getPeerX509Certificate();
+      const subject=certificate&&await validateCertificate(certificate);
+      if (typeof subject!=='string'||!subject) throw denied();
+      return hash(JSON.stringify(['qualified-certificate',subject]));
+    },
+  };
+}
+
+export function eidRoutes(app,prefix,{security,origin,redis,db}) {
+  const enabled=process.env.D3_EID_ENABLED==='1';
+  const base=prefix+'/auth/eid';
+  app.get(base,noInput,async ()=>({enabled}));
+  if (!enabled) return;
+  const provider=oidcProvider(process.env,origin);
+  const credential={credential:true,write:true};
+
+  app.post(base+'/start',body(z.strictObject({mode:z.enum(['link','login'])})),async (req,reply)=>{
+    const {mode}=req.body;
+    await security.publicRate(req,'eid_start',null,20);
+    const session=mode==='link'?await security.run(req,async (client,[session])=>{
+      if (!(await client.query('select app.eid_passkey_session($1) as allowed',[session])).rows[0].allowed)
+        throw new Failure(403,'passkey_required');
+      return session;
+    },{credential:true}):null;
+    const state=randomToken(),verifier=randomToken(),nonce=randomToken(),browser=randomToken();
+    await redis.set('eid:'+state,JSON.stringify({verifier,nonce,session,browser:hash(browser).toString('hex')}),{EX:ttl});
+    reply.header('set-cookie',cookieName+'='+browser+'; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age='+ttl);
+    return {url:provider.authorization({state,verifier,nonce})};
+  });
+  app.post(base+'/finish',body(finish),async (req,reply)=>{
+    const {state,code,device,publicKey,proof}=req.body;
+    await security.publicRate(req,'eid_finish',state,5);
+    const browser=req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+    if (!token.safeParse(browser).success) throw denied();
+    const browserHash=hash(browser).toString('hex');
+    const flow=JSON.parse(await redis.eval(
+      "local r=redis.call('GET',KEYS[1]); if r and cjson.decode(r).browser==ARGV[1] then redis.call('DEL',KEYS[1]); return r end",
+      {keys:['eid:'+state],arguments:[browserHash]}));
+    if (!flow) throw denied();
+    const key=Buffer.from(publicKey,'base64url');
+    if (!verify('sha256',Buffer.from(state),deviceKey(key),rawToDer(Buffer.from(proof,'base64url')))) throw denied();
+    const identity=await provider.identity(code,flow);
+    if (flow.session) return security.run(req,async (client,[session])=>{
+      if (session!==flow.session) throw denied();
+      await client.query('select app.link_eid($1,$2)',[session,identity]);
+      return {linked:true};
+    },credential);
+
+    const session=randomUUID(),secret=randomToken(),lifetime=7200;
+    const expiresAt=new Date(Date.now()+(lifetime-30)*1000);
+    const user=await transaction(db.auth,async client=>{
+      const {rows:[account]}=await client.query('select app.eid_account($1) as id',[identity]);
+      if (!account.id) throw denied();
+      await client.query('select app.lock_account($1)',[account.id]);
+      if ((await client.query('select app.eid_account($1) as id',[identity])).rows[0].id!==account.id) throw denied();
+      await client.query('select app.open_device_session($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [account.id,device,key,'еИД пријава',session,hash(secret),'staff',expiresAt,hash(req.ip)]);
+      await client.query("select app.begin_credential_request($1,$2,'staff')",[session,secret]);
+      await client.query('update sessions set shared=true where id=$1',[session]);
+      await client.query("insert into login_events(user_id,device_id,method,status,ip_hash) values($1,$2,'eid','success',$3)",
+        [account.id,device,hash(req.ip)]);
+      await client.query('select app.queue_login_alert($1)',[session]);
+      return account.id;
+    });
+    await redis.multi().set('shared:'+session,'1',{EX:lifetime}).set('active:'+session,'1',{EX:600}).exec();
+    security.setCookie(reply,session,secret,lifetime-30);
+    return {user,session,device,shared:true,newDevice:true,expiresAt};
+  });
+}

@@ -17,19 +17,15 @@ const assignmentsSql = `
     (c.grade_level<>1 or sch.level<>'primary') and s.graded_numerically as numeric_grades,
     y.starts_on,y.term2_starts_on,y.ends_on,
     coalesce((app.assessment_rules()->>'count_short_checks')::boolean,true) as count_short_checks,
-    coalesce(case when sch.level<>'primary' and minimum.value ~ '^[1-9][0-9]?$' then minimum.value::int end,
-      case when i.weekly_hours=1 then 2 else 4 end) as grade_minimum,
-    sch.level<>'primary' and coalesce(minimum.value !~ '^[1-9][0-9]?$',true) as verify_minimum,
+    (requirement.rule->>'minimum')::int as grade_minimum,
+    (requirement.rule->>'verify')::boolean as verify_minimum,
     c.class_teacher_id=app.current_user() as class_teacher,m.pupils as monitor_override
   from teaching_assignments a join classes c on c.id=a.class_id
   join schools sch on sch.id=a.school_id join subjects s on s.id=a.subject_id
   join school_years y on y.id=c.school_year_id and y.is_current
   left join class_groups cg on cg.id=a.group_id
   left join class_monitor_overrides m on m.class_id=c.id
-  left join curriculum_items i on (i.program_id,i.grade_level,i.subject_id)=(c.program_id,c.grade_level,s.id)
-  left join codebook_versions cb on cb.id=i.codebook_version_id
-  left join lateral (select cb.entries->>case when i.weekly_hours=1 then 'minimum_grades_one_hour'
-    else 'minimum_grades_per_term' end as value) minimum on true
+  cross join lateral (select app.grade_requirement(a.school_id,c.school_year_id,c.program_id,c.grade_level,s.id) as rule) requirement
   where a.teacher_id=app.current_user() order by c.grade_level,c.label,s.name`;
 
 async function roster(client, id, assignment) {

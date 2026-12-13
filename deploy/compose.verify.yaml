@@ -2,6 +2,7 @@ services:
   api-staff:
     environment:
       D3_DEMO_DOCUMENTS: "0"
+      D3_JISP_TEST_KEYS: "1"
   worker:
     environment:
       D3_DEMO_DOCUMENTS: "0"

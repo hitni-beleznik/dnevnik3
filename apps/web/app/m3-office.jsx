@@ -1,4 +1,5 @@
 'use client';
+import { JispExchange } from './m5-jisp.jsx';
 import { csvEncodings,decodeCsv } from '../../../packages/domain/csv-encoding.mjs';
 import { useState } from 'react';
 import { api } from './client.mjs';
@@ -11,7 +12,7 @@ import { AuditOffice } from './m3-audit.jsx';
 
 const root = '/school-office';
 const metrics = { lessons:'Неуписани часови',grades:'Ученици са недовољно оцена',absences:'Неоправдани изостанци',requests:'Захтеви на чекању' };
-const titles = { setup:'Увоз школских података',staff:'Регистар запослених',groups:'Групе',calendar:'Школски календар',
+const titles = { jisp:'ЈИСП размена',setup:'Увоз школских података',staff:'Регистар запослених',groups:'Групе',calendar:'Школски календар',
   timetable:'Распоред часова',dashboard:'Преглед рада школе',inspection:'Преглед дневника',support:'Стручна служба',audit:'Траг измена',
   register:'Матична књига',exams:'Испити',annual:'Завршни испит и матура',documents:'Јавне исправе',keys:'Безбедносни кључеви управе' };
 const errors = { csv_header:'Проверите ред са називима колона.',csv_format:'Проверите наводнике и зарезе у датотеци.',
@@ -61,9 +62,10 @@ export function useOfficeAction(scope,reload) {
   return { send,busy,status,setStatus };
 }
 
-const historicalViews=new Set(['register','exams','annual','documents']);
+const historicalViews=new Set(['jisp','register','exams','annual','documents']);
 const Annual=props=><Exams {...props} annual/>;
 const access = school => ({
+  jisp:school.secretary,
   register:school.secretary||school.coordinator||school.director,exams:school.secretary||school.director||school.commission,
   annual:school.secretary||school.director||school.commission,documents:school.secretary||school.director,
   keys:school.region||school.coordinator,
@@ -80,12 +82,15 @@ export function SchoolOffice({t,view,navigate,onBack,context,resource,latin}) {
   const scope={school:school?.id,year:year?.id};
   const allowed=school?access(school):{};
   const props={t,scope,year,school,latin,go:page=>navigate({view:['changes','council-admin'].includes(page)?page:'office-'+page})};
-  const sections={setup:Setup,staff:Staff,groups:Groups,calendar:Calendar,timetable:Timetable,dashboard:Dashboard,
+  const sections={jisp:JispExchange,setup:Setup,staff:Staff,groups:Groups,calendar:Calendar,timetable:Timetable,dashboard:Dashboard,
     inspection:Inspection,support:Support,audit:AuditOffice,register:PupilRegister,exams:Exams,annual:Annual,documents:Documents,keys:HardwareOffice};
   const Content=sections[page];
   return <Screen t={t} title={allowed[page]?titles[page]:'Управа школе'} context={school?.name}
     onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
+    {view==='office'&&(school?.coordinator||school?.director)&&<div className="actions">
+      <button onClick={()=>navigate({view:'school-codebooks'})}>{t('Усвајање шифарника')}</button>
+    </div>}
     {resource.data && !school && <p>{t('Немате приступ управи школе.')}</p>}
     {resource.data?.schools.length>1 && <label>{t('Школа')}<select value={school.id} onChange={event=>setSchool(event.target.value)}>
       {resource.data.schools.map(row=><option key={row.id} value={row.id}>{t(row.name)}</option>)}

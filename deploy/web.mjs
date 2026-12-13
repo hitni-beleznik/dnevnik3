@@ -1,6 +1,6 @@
 import { createServer,request as upstreamRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { apiBodyLimit, photoBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
+import { apiBodyLimit, jispBodyLimit, photoBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
 import { requestPath, staticFile } from './static.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -30,9 +30,15 @@ function proxy(req,res,hostname,path) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   if (hostname === 'api-staff' || hostname === 'api-parent') {
-    const cookieName = sessionCookie(hostname.slice(4)) + '=';
-    const cookie = req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith(cookieName));
-    if (cookie) headers.cookie = cookie;
+    const sessionName = sessionCookie(hostname.slice(4)) + '=';
+    const names = path==='/api/v1/auth/eid/finish' ? [sessionName,'__Host-dnevnik3-eid='] : [sessionName];
+    const cookies = req.headers.cookie?.split(';').map(value=>value.trim())
+      .filter(value=>names.some(name=>value.startsWith(name)));
+    if (cookies?.length) headers.cookie = cookies.join('; ');
+  }
+  if (hostname==='eid-mock') {
+    const cookie=req.headers.cookie?.split(';').map(value=>value.trim()).find(value=>value.startsWith('d3-eid-mock='));
+    if (cookie) headers.cookie=cookie;
   }
   headers['x-forwarded-for'] = req.socket.remoteAddress;
   const outgoing = upstreamRequest({ hostname,port:8080,path,method:req.method,headers,timeout:14000 },incoming => {
@@ -55,6 +61,8 @@ createServer(async (req,res) => {
   const path = requestPath(req.url);
   if (!path) return res.writeHead(404).end();
   if (process.env.DEMO_TEST_PUSH === '1' && path.startsWith('/__test/push/')) return proxy(req,res,'push-sink',req.url);
+  if (process.env.DEMO_TEST_EID==='1'&&process.env.DEMO_TEST_PUSH==='1'&&path==='/__test/eid/authorize')
+    return proxy(req,res,'eid-mock',req.url);
   const host = req.headers.host;
   if (splitHosts && host===parentOrigin.host && path==='/' && req.method==='GET') {
     const address = new URL(req.url,parentOrigin);
@@ -70,7 +78,8 @@ createServer(async (req,res) => {
   for (const [prefix,plane,origin] of [['/api/v1','staff',staffOrigin],['/papi/v1','parent',parentOrigin]]) {
     if (path !== prefix && !path.startsWith(prefix + '/')) continue;
     if (splitHosts && host !== origin.host) return res.writeHead(404).end();
-    const limit = req.method==='POST' && path==='/api/v1/students/photo'?photoBodyLimit:apiBodyLimit;
+    const limit = req.method==='POST' && path==='/api/v1/students/photo'?photoBodyLimit:
+      req.method==='POST' && path==='/api/v1/school-office/jisp'?jispBodyLimit:apiBodyLimit;
     if (Number(req.headers['content-length'])>limit) {
       // Reject declared oversize bodies before opening an upstream stream.
       req.resume();

@@ -1,0 +1,34 @@
+services:
+  api-staff:
+    environment:
+      DEMO_TEST_EID: "1"
+      D3_EID_ENABLED: "1"
+      D3_EID_ISSUER: ${PUBLIC_ORIGIN}/__test/eid
+      D3_EID_AUTHORIZE: ${PUBLIC_ORIGIN}/__test/eid/authorize
+      D3_EID_TOKEN: http://eid-mock:8080/token
+      D3_EID_CLIENT_ID: dnevnikt3-test
+      D3_EID_PUBLIC_KEY: ${D3_EID_PUBLIC_KEY:?}
+  web:
+    environment:
+      DEMO_TEST_EID: "1"
+  eid-mock:
+    image: ${DNEVNIK3_APP_IMAGE}
+    pull_policy: never
+    read_only: true
+    command: ["node", "/qa/eid-mock.mjs"]
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
+    volumes:
+      - type: bind
+        source: ./tests/qa/support/eid-mock.mjs
+        target: /qa/eid-mock.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${QA_EID_KEY_PATH:?}
+        target: /qa/private.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [front]

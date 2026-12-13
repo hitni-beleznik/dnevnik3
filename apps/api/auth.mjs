@@ -134,7 +134,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
         await client.query('update webauthn_credentials set sign_count=$1 where id=$2',
           [assertion.authenticationInfo.newCounter, credential.id]);
       }
-      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director','region'] : ['guardian','student'];
+      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director','region','ministry'] : ['guardian','student'];
       const { rows:memberships } = await client.query('select role from memberships where user_id=$1 and active and role=any($2::member_role[])',
         [user, roles]);
       if (!memberships.length && (plane !== 'parent' || !input.invite)) throw signInFailed();
@@ -163,6 +163,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       }
       await client.query('select app.begin_credential_request($1,$2,$3)', [session,secret,plane]);
       if (record.shared) await client.query('update sessions set shared=true where id=$1',[session]);
+      if (plane === 'staff') await client.query('update sessions set passkey_authenticated=true where id=$1',[session]);
       if (registration) {
         const credential = registration.registrationInfo.credential;
         await client.query('insert into webauthn_credentials(user_id,credential_id,public_key,sign_count) values($1,$2,$3,$4)',

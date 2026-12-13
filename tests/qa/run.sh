@@ -20,6 +20,15 @@ export DNEVNIK3_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" DNEVNIK3_DB_IMAGE="$COMPOS
 export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${QA_COMPOSE_EXTRA:+:$QA_COMPOSE_EXTRA}"
 export QA_OUTPUT="${QA_OUTPUT:-test-results/qa${D3_RUN_ID:+-$D3_RUN_ID}}"
 mkdir -p "$QA_OUTPUT"
+if [[ ${QA_EID:-0} == 1 ]]; then
+  key="$QA_OUTPUT/.eid-test.pem"
+  if [[ ${QA_REUSE:-0} != 1 || ! -f $key ]]; then
+    (umask 077; openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$key")
+  fi
+  export QA_EID_KEY_PATH=$(realpath "$key")
+  export D3_EID_PUBLIC_KEY=$(openssl pkey -in "$key" -pubout | base64 -w0)
+  export COMPOSE_FILE="$COMPOSE_FILE:tests/qa/compose.eid.yaml"
+fi
 key_file="$QA_OUTPUT/.mail-link-key"
 if [[ ${QA_REUSE:-0} == 1 && -f $key_file ]]; then
   MAIL_LINK_KEY=$(<"$key_file")
@@ -34,7 +43,7 @@ cleanup() {
   docker compose logs --no-color >"$QA_OUTPUT/compose.log" 2>&1 || true
   if [[ ${QA_KEEP:-0} != 1 ]]; then
     docker compose down -v --remove-orphans
-    rm -f "$key_file"
+    rm -f "$key_file" "$QA_OUTPUT/.eid-test.pem"
   fi
   exit "$result"
 }
@@ -56,13 +65,16 @@ else
   docker compose up -d --no-build
 fi
 wait_for_api
+if [[ ${QA_BELGRADE_SEED:-0} == 1 ]]; then
+  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/belgrade.sql
+fi
 
 docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
 docker run --rm --init --network host --ipc host \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -e DNEVNIK3_APP_IMAGE -e DNEVNIK3_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
-  -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
+  -e MAILPIT_PORT -e MAIL_LINK_KEY -e D3_EID_PUBLIC_KEY -e QA_EID -e QA_EID_KEY_PATH -e QA_BELGRADE_SEED -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \
   mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d \

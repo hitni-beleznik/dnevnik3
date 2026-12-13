@@ -60,8 +60,7 @@ export function schoolRoutes(app,prefix,{ security }) {
   get('/setup',['coordinator'],async (client,{school,year})=>({
     classes:await classes(client,[school,year]),
     codebook:await rows(client,`select item->>'code' as code,item->>'name' as name from
-      (select entries from codebook_versions where codebook='subjects' order by published_on desc,version desc limit 1) v,
-      lateral jsonb_array_elements(case when jsonb_typeof(v.entries)='array' then v.entries else '[]' end) item`),
+      jsonb_array_elements(app.subject_codebook($1,$2)) item order by item->>'code'`,[school,year]),
   }));
   app.post(base+'/setup',{...body(withScope({kind:z.enum(importKinds),csv:z.string().min(1).max(110000),
     confirm:z.boolean().default(false)})),handlerTimeout:5000},(req,reply)=>security.run(req,async (client,keys)=>{

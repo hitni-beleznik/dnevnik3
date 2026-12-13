@@ -35,8 +35,8 @@ export function useResource(plane,path,{ cacheKey,revision } = {}) {
   return { data:result.path === path ? result.data : undefined,error:result.path === path && result.error,reload };
 }
 
-export function Screen({ t,onBack,context,title,children }) {
-  return <section className="stack m2-screen">
+export function Screen({ t,onBack,context,title,children,className }) {
+  return <section className={['stack m2-screen',className].filter(Boolean).join(' ')}>
     <Back t={t} onClick={onBack}/>
     <div className="heading"><div>{context && <p className="context">{t(context)}</p>}<h1>{t(title)}</h1></div></div>
     {children}
