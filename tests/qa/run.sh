@@ -15,10 +15,10 @@ export PUBLIC_ORIGIN="http://localhost:$WEB_PORT"
 export PARENT_ORIGIN="http://parent.localhost:$WEB_PORT"
 export DEMO_TEST_PUSH=1
 export MAILPIT_PORT="${QA_MAILPIT_PORT:-43190}"
-export COMPOSE_PROJECT_NAME="${QA_PROJECT_NAME:-dnevnik3-qa}"
+export COMPOSE_PROJECT_NAME="${QA_PROJECT_NAME:-dnevnik3-qa${D3_RUN_ID:+-$D3_RUN_ID}}"
 export DNEVNIK3_APP_IMAGE="$COMPOSE_PROJECT_NAME-app" DNEVNIK3_DB_IMAGE="$COMPOSE_PROJECT_NAME-db"
 export COMPOSE_FILE="compose.yaml:deploy/compose.verify.yaml${QA_COMPOSE_EXTRA:+:$QA_COMPOSE_EXTRA}"
-export QA_OUTPUT="${QA_OUTPUT:-test-results/qa}"
+export QA_OUTPUT="${QA_OUTPUT:-test-results/qa${D3_RUN_ID:+-$D3_RUN_ID}}"
 mkdir -p "$QA_OUTPUT"
 key_file="$QA_OUTPUT/.mail-link-key"
 if [[ ${QA_REUSE:-0} == 1 && -f $key_file ]]; then

@@ -13,7 +13,7 @@ import { schoolSecurityRoutes } from './m3-security.mjs';
 
 const assignmentsSql = `
   select a.id,a.school_id as school,c.school_year_id as year,a.class_id,
-    c.label,a.subject_id,s.name as subject,sch.name as school_name,sch.level as school_level,c.shift,c.grade_level,cg.name as group_name,
+    y.label as year_label,c.label,a.subject_id,s.name as subject,sch.name as school_name,sch.level as school_level,c.shift,c.grade_level,cg.name as group_name,
     (c.grade_level<>1 or sch.level<>'primary') and s.graded_numerically as numeric_grades,
     y.starts_on,y.term2_starts_on,y.ends_on,
     coalesce((app.assessment_rules()->>'count_short_checks')::boolean,true) as count_short_checks,

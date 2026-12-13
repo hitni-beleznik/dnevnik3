@@ -2,7 +2,7 @@ import { defineConfig,devices } from '@playwright/test';
 
 export default defineConfig({
   testDir:'./tests/browser',
-  outputDir:'./test-results/browser',
+  outputDir:(process.env.VERIFY_OUTPUT ?? './test-results')+'/browser',
   workers:1,
   fullyParallel:false,
   timeout:100000,

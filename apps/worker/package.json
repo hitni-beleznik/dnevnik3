@@ -8,6 +8,7 @@
     "http_ece": "^1.2.0",
     "nodemailer": "^10.6.6",
     "pg": "^8",
+    "playwright-core": "1.58.2",
     "redis": "^5.12.5",
     "web-push": "^3"
   }

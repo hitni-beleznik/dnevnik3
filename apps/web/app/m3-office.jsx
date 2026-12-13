@@ -4,12 +4,16 @@ import { useState } from 'react';
 import { api } from './client.mjs';
 import { name,displayDate } from './components.jsx';
 import { CalendarInput,Note,ResourceStatus,Screen,useResource,withDays } from './m2-shared.jsx';
+import { PupilRegister } from './m4-register.jsx';
+import { Exams } from './m4-exams.jsx';
+import { Documents } from './m4-documents.jsx';
 import { AuditOffice } from './m3-audit.jsx';
 
 const root = '/school-office';
 const metrics = { lessons:'Неуписани часови',grades:'Ученици са недовољно оцена',absences:'Неоправдани изостанци',requests:'Захтеви на чекању' };
 const titles = { setup:'Увоз школских података',staff:'Регистар запослених',groups:'Групе',calendar:'Школски календар',
-  timetable:'Распоред часова',dashboard:'Преглед рада школе',inspection:'Преглед дневника',support:'Стручна служба',audit:'Траг измена' };
+  timetable:'Распоред часова',dashboard:'Преглед рада школе',inspection:'Преглед дневника',support:'Стручна служба',audit:'Траг измена',
+  register:'Матична књига',exams:'Испити',annual:'Завршни испит и матура',documents:'Јавне исправе',keys:'Безбедносни кључеви управе' };
 const errors = { csv_header:'Проверите ред са називима колона.',csv_format:'Проверите наводнике и зарезе у датотеци.',
   csv_limit:'У једној датотеци може бити највише 500 редова.',register_rule:'Проверите датуме и могуће преклапање записа.',
   import_queue_full:'Сачекајте да се заврши претходни увоз.',
@@ -51,41 +55,45 @@ export function useOfficeAction(scope,reload) {
   return { send,busy,status,setStatus };
 }
 
+const historicalViews=new Set(['register','exams','annual','documents']);
+const Annual=props=><Exams {...props} annual/>;
 const access = school => ({
+  register:school.secretary||school.coordinator||school.director,exams:school.secretary||school.director,
+  annual:school.secretary||school.director,documents:school.secretary||school.director,
+  keys:school.region||school.coordinator,
   dashboard:school.director,setup:school.coordinator,staff:school.coordinator||school.director||school.secretary,
   groups:school.coordinator||school.director,calendar:school.coordinator||school.director,timetable:school.coordinator||school.director,
   inspection:school.region||school.coordinator||school.director||school.pedagogue,support:school.pedagogue,audit:school.coordinator||school.director,
 });
 
-export function SchoolOffice({t,view,navigate,onBack}) {
-  const resource=useResource('staff',root);
-  const [selected,setSelected]=useState();
+export function SchoolOffice({t,view,navigate,onBack,context,resource,latin}) {
+  const {school:selected,year:selectedYear,setSchool}=context;
   const school=resource.data?.schools.find(item=>item.id===selected) ?? resource.data?.schools[0];
-  const year=resource.data?.year;
-  const scope={school:school?.id,year:year?.id};
   const page=view.slice('office-'.length);
+  const year=historicalViews.has(page)?resource.data?.years.find(row=>row.id===selectedYear)??resource.data?.year:resource.data?.year;
+  const scope={school:school?.id,year:year?.id};
   const allowed=school?access(school):{};
-  const props={t,scope,year,school,go:page=>navigate({view:['changes','council-admin'].includes(page)?page:'office-'+page})};
+  const props={t,scope,year,school,latin,go:page=>navigate({view:['changes','council-admin'].includes(page)?page:'office-'+page})};
   const sections={setup:Setup,staff:Staff,groups:Groups,calendar:Calendar,timetable:Timetable,dashboard:Dashboard,
-    inspection:Inspection,support:Support,audit:AuditOffice};
+    inspection:Inspection,support:Support,audit:AuditOffice,register:PupilRegister,exams:Exams,annual:Annual,documents:Documents,keys:HardwareOffice};
   const Content=sections[page];
   return <Screen t={t} title={allowed[page]?titles[page]:'Управа школе'} context={school?.name}
     onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
     {resource.data && !school && <p>{t('Немате приступ управи школе.')}</p>}
-    {resource.data?.schools.length>1 && <label>{t('Школа')}<select value={school.id} onChange={event=>setSelected(event.target.value)}>
+    {resource.data?.schools.length>1 && <label>{t('Школа')}<select value={school.id} onChange={event=>setSchool(event.target.value)}>
       {resource.data.schools.map(row=><option key={row.id} value={row.id}>{t(row.name)}</option>)}
     </select></label>}
-    {school && year && (Content && allowed[page]?<Content key={school.id+page} {...props}/>:
+    {school && year && (Content && allowed[page]?<Content key={school.id+year.id+page} {...props}/>:
       <div className="assignment-grid">{Object.entries(titles).filter(([item])=>allowed[item]).map(([item,title])=>
         <button className="panel office-tile" key={item} onClick={()=>props.go(item)}>{t(title)}</button>)}</div>)}
   </Screen>;
 }
 
-function ActionStatus({t,action}) {
+export function ActionStatus({t,action}) {
   return action.status && <p role="status">{t(action.status)}</p>;
 }
-function Select({t,label,name,items,value,onChange,optional=false,wrap=false}) {
+export function Select({t,label,name,items,value,onChange,optional=false,wrap=false}) {
   const [picked,setPicked]=useState('');
   const placeholder=t(optional?'—':'Изаберите');
   const select=<select aria-label={t(label)} name={name} value={value} onChange={event=>{
@@ -100,7 +108,7 @@ function Select({t,label,name,items,value,onChange,optional=false,wrap=false}) {
     <span aria-hidden="true">{selected?t(selected):placeholder}</span>{select}
   </span>:select}</label>;
 }
-function Table({t,headers,rows,empty='Нема записа.'}) {
+export function Table({t,headers,rows,empty='Нема записа.'}) {
   if (!rows.length) return <p>{t(empty)}</p>;
   return <table className="office-table"><thead><tr>{headers.map(header=><th key={header} scope="col">{t(header)}</th>)}</tr></thead>
     <tbody>{rows.map((row,index)=><tr key={index}>{row.map((cell,column)=><td key={column} data-label={t(headers[column])}>
@@ -209,7 +217,7 @@ const roleLabels = { teacher:'Наставник',class_teacher:'Разредн�
   coordinator:'Координатор',director:'Директор' };
 function Staff({t,scope,school}) {
   const resource=useResource('staff',officeUrl('staff',scope));
-  const hardware=useResource('staff',school.director?officeUrl('hardware-requests',scope):null);
+  const hardware=useResource('staff',(school.director||school.coordinator)?officeUrl('hardware-requests',scope):null);
   const action=useOfficeAction(scope,()=>{resource.reload();hardware.reload();});
   const [user,setUser]=useState('');
   const [accessRequest,setAccessRequest]=useState();
@@ -268,26 +276,26 @@ function Staff({t,scope,school}) {
         </section>}
       </form>
     </>}
-    {data && school.director && <section className="panel stack">
+    {data && (school.director||school.coordinator) && <section className="panel stack">
       <h2>{t('Безбедносни кључеви управе')}</h2>
-      <form className="stack" onSubmit={event=>{
+      {school.director&&<form className="stack" onSubmit={event=>{
         event.preventDefault();
         action.send('hardware-requests',{user:new FormData(event.currentTarget).get('user')});
       }}>
         <Select t={t} name="user" label="Налог управе" items={data.staff.filter(row=>row.roles.some(
           role=>['director','coordinator','secretary','pedagogue'].includes(role))).map(row=>[row.id,name(row)])}/>
         <button disabled={action.busy}>{t('Предложи издавање кључа')}</button>
-      </form>
+      </form>}
       {hardware.data?.map(row=><div key={row.id} className="split">
         <span>{t(people.find(([id])=>id===row.user_id)?.[1]??'Налог управе')}</span>
         {row.can_approve?<button disabled={action.busy} onClick={()=>action.send('hardware-requests/approve',{request:row.id})}>
-          {t('Одобри издавање кључа')}</button>:<span>{t('Чека другог директора')}</span>}
+          {t('Одобри издавање кључа')}</button>:<span>{t('Чека координатора или школску управу')}</span>}
       </div>)}
-      <h2>{t('Приступ здравственим подацима')}</h2>
+      {school.director&&<><h2>{t('Приступ здравственим подацима')}</h2>
       <Table t={t} headers={['Одељење','Разредни старешина','Потврда']} rows={data.classes.filter(row=>row.class_teacher_id).map(row=>[
         row.label,people.find(([id])=>id===row.class_teacher_id)?.[1]??'—',row.confirmed?t('Потврђено'):
           <button disabled={action.busy} onClick={()=>action.send('class-teacher',{class:row.id,user:row.class_teacher_id,confirm:true})}>
-            {t('Потврди приступ')} · {row.label}</button>])}/>
+            {t('Потврди приступ')} · {row.label}</button>])}/></>}
     </section>}
     <ActionStatus t={t} action={action}/>
   </>;
@@ -518,10 +526,23 @@ const dashboardColumns={
   lessons:['Одељење','Предмет','Датум','Час'],grades:['Одељење','Предмет','Ученик','Број оцена','Најмање'],
   absences:['Одељење','Ученик','Датум','Час'],requests:['Захтев','Поднет'],
 };
+function HardwareOffice({t,scope}) {
+  const resource=useResource('staff',officeUrl('hardware-requests',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  return <section className="panel stack"><ResourceStatus t={t} resource={resource}/>
+    <ActionStatus t={t} action={action}/>
+    {resource.data?.length===0&&<p>{t('Нема захтева за одобрење.')}</p>}
+    {resource.data?.map(row=><div key={row.id} className="split"><span>{t(row.label||'Налог управе')}</span>
+      {row.can_approve?<button disabled={action.busy} onClick={()=>action.send('hardware-requests/approve',{request:row.id})}>
+        {t('Одобри издавање кључа')}</button>:<span>{t('Потребан је други одобравалац.')}</span>}</div>)}
+  </section>;
+}
+
 function Dashboard({t,scope,go}) {
   const [metric,setMetric]=useState('');
   const totals=useResource('staff',officeUrl('dashboard',scope));
-  const details=useResource('staff',metric?officeUrl('dashboard',scope,{metric}):null);
+  const details=useResource('staff',metric&&metric!=='teachers'?officeUrl('dashboard',scope,{metric}):null);
+  const teachers=useResource('staff',metric==='teachers'?officeUrl('teacher-summary',scope):null);
   const detailRows=details.data?.map(row=>{
     if (metric==='lessons') return [row.label,row.subject,textDate(row.day),row.period_no];
     if (metric==='grades') return [row.label,row.subject,name(row),row.total,row.required];
@@ -532,8 +553,14 @@ function Dashboard({t,scope,go}) {
     <ResourceStatus t={t} resource={totals}/>
     {totals.data&&<div className="assignment-grid">{Object.entries(metrics).map(([key,title])=>
       <button key={key} className="panel office-tile" aria-pressed={metric===key} onClick={()=>setMetric(key)}>
-        <strong>{totals.data[key]>1000?'1000+':totals.data[key]}</strong>{t(title)}</button>)}</div>}
-    {metric&&<section className="panel stack"><h2>{t(metrics[metric])}</h2><ResourceStatus t={t} resource={details}/>
+        <strong>{totals.data[key]>1000?'1000+':totals.data[key]}</strong>{t(title)}</button>)}
+      <button className="panel office-tile" aria-pressed={metric==='teachers'} onClick={()=>setMetric('teachers')}>{t('Преглед свих наставника')}</button></div>}
+    {metric==='teachers'&&<section className="panel stack"><h2>{t('Преглед свих наставника')}</h2>
+      <ResourceStatus t={t} resource={teachers}/>
+      {teachers.data&&<Table t={t} headers={['Наставник','Задужења','Одељења','Уписани часови']}
+        rows={teachers.data.map(row=>[name(row),row.assignments,row.classes,row.lessons])}/>}
+    </section>}
+    {metric&&metric!=='teachers'&&<section className="panel stack"><h2>{t(metrics[metric])}</h2><ResourceStatus t={t} resource={details}/>
       {details.data?.length===1000 && <p>{t('Списак приказује највише 1000 записа.')}</p>}
       {details.data&&<Table t={t} headers={dashboardColumns[metric]} rows={detailRows}/>}
       {metric==='requests'&&<div className="actions"><button onClick={()=>go('changes')}>{t('Захтеви за измену')}</button>

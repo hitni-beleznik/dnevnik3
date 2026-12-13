@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@simplewebauthn/server": "^13",
     "fastify": "^5",
+    "openpgp": "^6",
     "pg": "^8",
     "redis": "^5",
-    "@simplewebauthn/server": "^13",
-    "openpgp": "^6",
+    "sharp": "0.35.6",
     "zod": "^4"
   }
 }

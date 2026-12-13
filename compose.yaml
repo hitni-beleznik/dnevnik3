@@ -18,6 +18,8 @@ x-postgres: &postgres
     - -c
     - log_min_error_statement=panic
     - -c
+    - log_error_verbosity=terse
+    - -c
     - max_connections=75
     - -c
     - shared_buffers=64MB
@@ -49,6 +51,7 @@ x-app: &app
     MAIL_LINK_KEY: ${MAIL_LINK_KEY:-}
     REDIS_URL: redis://valkey:6379
     AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
+    D3_DEMO_DOCUMENTS: "${D3_DEMO_DOCUMENTS:-1}"
     DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
   depends_on:
     pgbouncer:
@@ -146,6 +149,8 @@ services:
   worker:
     <<: *app
     command: ["node", "apps/worker/main.mjs"]
+    tmpfs:
+      - /tmp:mode=1777
     environment:
       <<: *base
       IMPORT_DB: postgres://api_staff:demo-staff@pg-primary/postgres

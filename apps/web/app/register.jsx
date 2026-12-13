@@ -13,9 +13,11 @@ import { ChangeRequests,CouncilAdministration,Discipline } from './m2-discipline
 import { FamilyRecords } from './m2-family.jsx';
 import { ClassReport,Homework,LessonLog,Tests } from './m2-lessons.jsx';
 import { Activities,Assessments,Council,GradeHistory,TermGrades } from './m2-marks.jsx';
-import { Messages,QuietHours } from './m2-shared.jsx';
+import { Messages,QuietHours,useResource } from './m2-shared.jsx';
 import { FallbackForm,FallbackSetup } from './m3-totp.jsx';
 import { ClassOffice,Consultations,ChildNotifications } from './m3-class.jsx';
+import { StudentData } from './m4-card.jsx';
+import { SchoolContext } from './m4-context.jsx';
 import { SchoolOffice } from './m3-office.jsx';
 
 const identity = text => text;
@@ -76,7 +78,27 @@ export default function Register() {
   const [message,setMessage] = useState('');
   const [savedEntry,setSavedEntry] = useState('');
   const syncFlight = useRef(false);
-  const assignment = snapshot?.assignments.find(entry => entry.id === selected);
+  const officeResource=useResource('staff',account&&plane==='staff'&&snapshot?.office?'/school-office':null);
+  const [schoolChoice,setSchoolChoice]=useState('');
+  const [yearChoice,setYearChoice]=useState('');
+  const [classChoice,setClassChoice]=useState('');
+  const [subjectChoice,setSubject]=useState('');
+  const assignments=snapshot?.assignments??[];
+  const schools=[...new Map([...assignments.map(entry=>[entry.school,{id:entry.school,name:entry.school_name}]),
+    ...(officeResource.data?.schools??[]).map(row=>[row.id,row])]).values()];
+  const years=officeResource.data?.years??[...new Map(assignments.map(entry=>[entry.year,{id:entry.year,label:entry.year_label}])).values()];
+  const selectedSchool=schools.find(row=>row.id===schoolChoice)?.id??schools[0]?.id;
+  const selectedYear=years.find(row=>row.id===yearChoice)?.id??officeResource.data?.year?.id??years[0]?.id;
+  const schoolAssignments=assignments.filter(row=>row.school===selectedSchool&&row.year===selectedYear);
+  const classes=[...new Map(schoolAssignments.map(row=>[row.class_id,{id:row.class_id,label:row.label}])).values()];
+  const selectedClass=classes.some(row=>row.id===classChoice)?classChoice:'';
+  const subjects=[...new Map(schoolAssignments.filter(row=>!selectedClass||row.class_id===selectedClass)
+    .map(row=>[row.subject_id,{id:row.subject_id,label:row.subject}])).values()];
+  function setClass(id) {setClassChoice(id);setSubject('');}
+  const context={school:selectedSchool,year:selectedYear,classId:selectedClass,
+    subject:subjects.some(row=>row.id===subjectChoice)?subjectChoice:'',
+    setSchool:id=>{setSchoolChoice(id);setClass('');},setYear:id=>{setYearChoice(id);setClass('');},setClass,setSubject};
+  const assignment = assignments.find(entry => entry.id === selected);
   const pupils = snapshot?.rosters.find(entry => entry.assignment === selected)?.pupils ?? [];
   const revision = outbox.filter(op=>op.status==='applied').length + ':' + savedEntry;
   const waiting = outbox.filter(op => op.status === 'pending').length;
@@ -360,7 +382,8 @@ export default function Register() {
     <header className="top"><div className="top-inner">
       <button className="brand plain" onClick={()=>navigate({ view:'home' })}><img src="/mark.svg" alt="" width="34" height="34"/>
         <span>{t('Дневник3')}</span></button>
-      {account && plane==='staff' && <span className="school">{t(snapshot?.assignments[0]?.school_name || 'Школски регистар')}</span>}
+      {account && plane==='staff' && <SchoolContext key={account.session} t={t} context={context}
+        schools={schools} years={years} classes={classes} subjects={subjects} onChange={()=>{if (!view.startsWith('office')) goHome();}}/>}
       <nav aria-label={t('Подешавања')}>
         {account && plane==='staff' && <button className={'sync badge ' + (conflicts?'bad':waiting||offline?'warn':'good')}
           aria-label={t('Синхронизација') + ': ' + syncLabel} onClick={()=>navigate({ view:'sync' })}>
@@ -411,7 +434,7 @@ export default function Register() {
                 setOutbox(await operations(account.device));
               }
             }}/> :
-            (view==='office'||view.startsWith('office-')) ? <SchoolOffice t={t} view={view} navigate={navigate} onBack={homeBack}/> :
+            (view==='office'||view.startsWith('office-')) ? <SchoolOffice t={t} view={view} navigate={navigate} onBack={homeBack} context={context} resource={officeResource} latin={latin}/> :
             view==='consultations' ? <Consultations t={t} onBack={homeBack}/> :
             assignment && view==='class-office' ? <ClassOffice {...screen}/> :
             view==='changes' ? <ChangeRequests {...screen}/> :
@@ -449,9 +472,9 @@ export default function Register() {
                 <button onClick={()=>go('activities')}>{t('Активности')}</button>
                 <button onClick={()=>go('messages')}>{t('Поруке')}</button>
               </div>
-              <RecordsTabs t={t} grades={[...pendingStudentGrades,...(card?.grades ?? []).filter(row=>!row.deleted_at)]} absences={card?.absences ?? []}/>
+              <RecordsTabs t={t} grades={[...pendingStudentGrades,...(card?.grades ?? []).filter(row=>!row.deleted_at)]} absences={card?.absences ?? []} studentData={<StudentData key={student.id} t={t} pupil={student}/>}/>
               <GradeHistory {...screen} grades={card?.grades??[]}/>
-            </> : <Overview t={t} admin={snapshot.admin} office={snapshot.office} assignments={snapshot.assignments} rosters={snapshot.rosters}
+            </> : <Overview t={t} admin={snapshot.admin} office={snapshot.office} assignments={schoolAssignments.filter(row=>(!context.classId||row.class_id===context.classId)&&(!context.subject||row.subject_id===context.subject))} rosters={snapshot.rosters}
               onStaffView={next=>navigate({ view:next })}
               onSelect={(entry,next)=>navigate({ view:next,selected:entry.id })}/>
           }
@@ -671,7 +694,11 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
   const child = children.find(person=>person.id===selected);
   const subjects = [...new Set(grades.map(grade=>grade.subject_name || 'Предмет'))];
   return <>
-    <div className="heading"><div><p className="context">{t(account.learner?'Ученички приступ':'Родитељски приступ')}</p><h1>{child?t(name(child)):t('Моја деца')}</h1></div></div>
+    <div className="heading"><div>
+      <p className="context">{t(account.learner?'Ученички приступ':'Родитељски приступ')}</p>
+      <h1>{child?t(name(child)):t('Моја деца')}</h1>
+      {child?.school_name&&<p className="muted">{t(child.school_name)}</p>}
+    </div></div>
     {status && <div className="notice" role="status">{t(status)}</div>}
     {children.length>1 && <div className="actions">{children.map(person=><button key={person.id}
       aria-pressed={selected===person.id} onClick={()=>{ setSelected(person.id); navigate({ view:'home' },{ replace:true }); }}>{t(name(person))}</button>)}</div>}
@@ -696,7 +723,12 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
           {subjects.map(subject=><li key={subject}><BookOpen size={20}/><button className="plain"
             onClick={()=>navigate({ view:'home',parentView:subject })}>{t(subject)}</button><div>{grades.find(grade=>grade.subject_name===subject)?.average ?? '—'}</div></li>)}
         </ul></section> : <section className="panel"><h2>{t(view)}</h2>
-          <GradeTimeline t={t} grades={grades.filter(grade=>(grade.subject_name || 'Предмет')===view)}/></section>}
+          <GradeTimeline t={t} grades={grades.filter(grade=>(grade.subject_name || 'Предмет')===view)}/>
+          {grades.some(grade=>grade.subject_name===view&&grade.note)&&<div className="stack">
+            <h3>{t('Напомене наставника')}</h3>
+            <ul className="m2-list">{grades.filter(grade=>grade.subject_name===view&&grade.note).map(grade=>
+              <li key={grade.id}><strong>{displayDate(grade.graded_on)}</strong><p>{t(grade.note)}</p></li>)}</ul>
+          </div>}</section>}
       </>}
       {!account.shared && !account.learner && <section className="panel push"><div className="icon-tile"><Bell size={22}/></div>
         <div><h2>{t('Обавештења')}</h2><p className="muted">{t('Примајте обавештења о новим оценама и изостанцима.')}</p>

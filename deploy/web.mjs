@@ -1,6 +1,6 @@
 import { createServer,request as upstreamRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { apiBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
+import { apiBodyLimit, photoBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
 import { requestPath, staticFile } from './static.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -70,7 +70,8 @@ createServer(async (req,res) => {
   for (const [prefix,plane,origin] of [['/api/v1','staff',staffOrigin],['/papi/v1','parent',parentOrigin]]) {
     if (path !== prefix && !path.startsWith(prefix + '/')) continue;
     if (splitHosts && host !== origin.host) return res.writeHead(404).end();
-    if (Number(req.headers['content-length'])>apiBodyLimit) {
+    const limit = req.method==='POST' && path==='/api/v1/students/photo'?photoBodyLimit:apiBodyLimit;
+    if (Number(req.headers['content-length'])>limit) {
       // Reject declared oversize bodies before opening an upstream stream.
       req.resume();
       return res.writeHead(413,{'content-type':'application/json','cache-control':'no-store'})

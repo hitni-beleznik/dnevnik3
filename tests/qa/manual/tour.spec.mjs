@@ -10,7 +10,7 @@ import { appendFileSync,mkdirSync,writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test,expect,origin,parentOrigin,mailpit,authenticator,makeSession,compose,demo,OFFLINE_NOISE,status } from '../support/qa.mjs';
 
-const folder = resolve('test-results/qa/manual');
+const folder = resolve(process.env.QA_OUTPUT??'test-results/qa','manual');
 const leftovers = resolve(folder,'latin-leftovers.txt');
 const cyrillic = /[А-Яа-яЂђЈјЉљЊњЋћЏџ]/;
 

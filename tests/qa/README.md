@@ -41,6 +41,14 @@ QA_REUSE=1 QA_KEEP=1 pnpm qa f01 -g "F01-E9"   # reuse that stack, one case
 
 The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`dnevnik3-qa`, ports 43189 and 43190), the push sink from `deploy/compose.verify.yaml`, and Chromium from the pinned Playwright image. Results go to `test-results/qa/` (log, JSON report, traces and screenshots of failures, `auto/` screenshots of the main screens, `bugs/` screenshots from the cases that reproduce a bug).
 
+For concurrent runs, set a distinct `D3_RUN_ID` and distinct host ports for each stack.
+A run ID suffixes the Compose project and the output path. Use the existing
+`QA_WEB_PORT` and `QA_MAILPIT_PORT` variables for QA, and `VERIFY_WEB_PORT`
+and `VERIFY_MAILPIT_PORT` for verification. `QA_COMPOSE_EXTRA` and
+`VERIFY_COMPOSE_EXTRA` accept a Compose overlay for hosts with custom network
+ranges. Set `D3_SCHEMA_SUBNET` if the standalone schema harness also needs a
+custom subnet.
+
 ## Rules the suite keeps
 
 - **Selectors** are roles, labels and visible text, never CSS classes.

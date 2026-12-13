@@ -141,7 +141,7 @@ test.describe('VIS3 visual sweep of the M3 screens',() => {
     await capture(page,'staff-register-key-confirmation',{ axe:false });
     await back(page);
     await tile(page,'Групе');
-    await page.getByLabel('Одељење').selectOption({ label:data.label });
+    await page.getByRole('combobox',{name:'Одељење',exact:true}).selectOption({ label:data.label });
     await page.getByLabel('Група').selectOption(group);
     await capture(page,'groups-15-members');
     await back(page);
@@ -204,7 +204,7 @@ test.describe('VIS3 visual sweep of the M3 screens',() => {
     await third.context.close();
     const fourth = await secondPerson(browser,guard,info,inspector.id);
     await button(fourth.page,'Управа школе').click();
-    await fourth.page.getByLabel('Школа').selectOption(data.school);
+    await fourth.page.getByRole('combobox',{name:'Школа',exact:true}).selectOption(data.school);
     await tile(fourth.page,'Преглед дневника');
     await capture(fourth.page,'inspection-regional-side');
     await fourth.context.close();

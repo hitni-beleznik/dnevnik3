@@ -11,6 +11,8 @@ import { parentRoutes,pushRoutes } from './parent.mjs';
 import { Failure, security as createSecurity } from './request.mjs';
 import { staffRoutes } from './staff.mjs';
 import { messageRoutes } from './messaging.mjs';
+import { photoRoutes } from './m4-card.mjs';
+import { registerOfficeRoutes } from './m4-office.mjs';
 import { syncRoutes } from './sync.mjs';
 
 const plane = process.env.PLANE;
@@ -85,8 +87,10 @@ authRoutes(app,prefix,config);
 totpRoutes(app,prefix,config);
 pushRoutes(app,prefix,config);
 messageRoutes(app,prefix,config);
+photoRoutes(app,prefix,config);
 if (plane === 'staff') {
   staffRoutes(app,prefix,config);
+  registerOfficeRoutes(app,prefix,config);
   syncRoutes(app,prefix,config);
 } else {
   parentRoutes(app,prefix,config);

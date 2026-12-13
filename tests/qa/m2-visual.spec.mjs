@@ -73,7 +73,7 @@ const cyrillicLeft = page => page.evaluate(() => document.body.innerText.split('
 test.describe('VIS visual sweep of the M2 screens',() => {
   test('VIS-H1 every new screen, both scripts, realistic class size',async ({ page,context,browser,request:http,guard },info) => {
     test.setTimeout(420000);
-    const folder = resolve('test-results/qa/m2-visual',info.project.name);
+    const folder = resolve(process.env.QA_OUTPUT??'test-results/qa','m2-visual',info.project.name);
     mkdirSync(folder,{ recursive:true });
     const findings = {};
     const blocking = [];

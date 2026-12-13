@@ -251,10 +251,13 @@ test.describe('S39 messages and quiet hours',() => {
     const theirs = (await open(http,colleague,data,pupil,parent.parent)).body.id;
     sql('delete from teaching_assignments where teacher_id=$1 and class_id=$2',[data.colleague,data.classId]);
     expect([403,404]).toContain((await call(http,colleague,'POST','/messages',{ thread:theirs,text:'После промене наставника.' })).status);
-    expect((await parentGet(http,parent,'/students/' + pupil + '/messages')).body.contacts.map(row => row.display_name)).toEqual(['Проба Проверић']);
+    const contacts=await parentGet(http,parent,'/students/' + pupil + '/messages',
+      result=>result.status===200&&result.body.contacts.length===1);
+    expect(contacts.body.contacts.map(row => row.display_name)).toEqual(['Проба Проверић']);
     sql('update guardians set access_enabled=false where user_id=$1',[parent.parent]);
     expect((await call(http,parent,'POST','/messages',{ thread:mine,text:'После искључења.' })).status).toBe(404);
-    expect((await call(http,parent,'GET','/message-threads/' + mine)).status).toBe(404);
+    // Primary writes deny immediately. Parent reads observe the change after WAL replay.
+    expect((await parentGet(http,parent,'/message-threads/' + mine,result=>result.status===404)).status).toBe(404);
     expect((await call(http,teacher,'GET','/students/' + pupil + '/messages')).body.contacts,'a disabled guardian is no longer offered').toEqual([]);
     expect(bodies(mine).concat(bodies(theirs))).toEqual([]);
   });
@@ -264,7 +267,7 @@ test.describe('S39 messages and quiet hours',() => {
     const thread = (await open(http,parent,data,pupil,data.teacher)).body.id;
     sql('update sessions set revoked_at=now() where id=$1',[parent.session]);
     expect((await call(http,parent,'POST','/messages',{ thread,text:'После опозива.' })).status).toBe(401);
-    expect((await call(http,parent,'GET','/message-threads/' + thread)).status).toBe(401);
+    expect((await parentGet(http,parent,'/message-threads/' + thread,result=>result.status===401)).status).toBe(401);
   });
 
   test('S39-E16 quiet hours hold a message notice back until they end, and never a login alert',async ({ request:http }) => {

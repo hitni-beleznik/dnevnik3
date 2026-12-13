@@ -104,9 +104,13 @@ export function m2StaffRoutes(app,prefix,{ security }) {
       select id,held_on,status,minutes from class_council_sessions
       where class_id=$1 and term=$2 and decisions @> '[{"managed":true}]'`,args);
     const { rows:entries } = await client.query(`
-      select f.id,f.student_id,f.subject_id,f.proposed_value,f.proposed_descriptive,f.final_value,f.final_descriptive,
-        f.proposed_by=app.current_user() as own
-      from final_grades f where class_id=$1 and term=$2`,args);
+      with proposals as (select * from final_grades where class_id=$1 and term=$2),
+      exam_finals as (select * from app.exam_finals where class_id=$1 and term=$2)
+      select coalesce(f.id,x.id) as id,coalesce(f.student_id,x.student_id) as student_id,
+        coalesce(f.subject_id,x.subject_id) as subject_id,f.proposed_value,f.proposed_descriptive,
+        coalesce(x.final_value,f.final_value) as final_value,f.final_descriptive,
+        f.proposed_by=app.current_user() as own,x.id is not null as exam
+      from proposals f full join exam_finals x using(school_id,class_id,student_id,subject_id,term)`,args);
     const { rows:[window] } = await client.query(`
       select case when opens_on is not null then greatest(starts_on,opens_on) end as opens_on,closes_on,next_starts_on,starts_on,
         (statement_timestamp() at time zone 'Europe/Belgrade')::date as today,

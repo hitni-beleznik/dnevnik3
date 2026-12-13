@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 image=dnevnik3-schema-test:17
 docker build --quiet -f ../../packages/db/Dockerfile -t "$image" ../.. >/dev/null
-network=$(docker network create --internal "schema-test-${scratch##*.}")
+network=$(docker network create ${D3_SCHEMA_SUBNET:+--subnet="$D3_SCHEMA_SUBNET"} --internal "schema-test-${scratch##*.}")
 max_connections=100
 if [[ ${1:-} == --benchmark ]]; then
     max_connections=224

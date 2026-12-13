@@ -74,7 +74,7 @@ test('M3 screens in both scripts at realistic school sizes',async ({page,context
       await button(page,'Прегледај увоз').click();
       await expect(page.getByRole('heading',{name:'Преглед увоза'})).toBeVisible();
     }
-    if (file==='groups') await page.getByLabel('Одељење').selectOption(data.classId);
+    if (file==='groups') await page.getByRole('combobox',{name:'Одељење',exact:true}).selectOption(data.classId);
     if (file==='calendar') {
       const active=page.locator('.school-calendar button[tabindex="0"]');
       const old=await active.getAttribute('id');
@@ -113,9 +113,9 @@ test('M3 screens in both scripts at realistic school sizes',async ({page,context
   ]);
   await staffSignIn(page,setupLink(inspector));
   await enter('Управа школе');
-  await page.getByLabel('Школа',{exact:false}).selectOption(data.school);
+  await page.getByRole('combobox',{name:'Школа',exact:true}).selectOption(data.school);
   await enter('Преглед дневника');
-  await page.getByLabel('Одељење').selectOption(data.classId);
+  await page.getByRole('combobox',{name:'Одељење',exact:true}).selectOption(data.classId);
   await page.getByLabel('Напомена',{exact:true}).fill('Проверити уносе за прошлу недељу.');
   await button(page,'Упиши напомену').click();
   await expect(page.getByText('Проверити уносе за прошлу недељу.',{exact:true})).toBeVisible();

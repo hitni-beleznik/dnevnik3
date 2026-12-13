@@ -76,13 +76,12 @@ export function schoolSecurityRoutes(app,prefix,{security}) {
       [input.school,input.year,input.request,input.items])).rows[0]);
   app.get(base+'/hardware-requests',query(z.strictObject(place)),req=>security.run(req,async client=>{
     const {school,year}=req.query;
-    await schoolScope(client,req.query,['director']);
-    return (await client.query(`select id,user_id,app.current_user() not in (user_id,requested_by) as can_approve
-      from app.hardware_requests where (school_id,school_year_id)=($1,$2) and approved_at is null`,[school,year])).rows;
+    await schoolScope(client,req.query,['director','coordinator','region']);
+    return (await client.query('select * from app.pending_hardware_setup($1,$2)',[school,year])).rows;
   }));
   write('/hardware-requests',['director'],{user:uuid},async (client,input)=>
     (await client.query('select app.request_hardware_setup($1,$2,$3) as id',[input.school,input.year,input.user])).rows[0]);
-  write('/hardware-requests/approve',['director'],{request:uuid},async (client,input)=>{
+  write('/hardware-requests/approve',['coordinator','region'],{request:uuid},async (client,input)=>{
     const secret=randomToken();
     await client.query('select app.approve_hardware_setup($1,$2,$3,$4,$5)',
       [input.school,input.year,input.request,hash(secret),seal(secret)]);

@@ -269,13 +269,15 @@ export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
   </>;
 }
 
-export function RecordsTabs({ t, grades, absences }) {
+export function RecordsTabs({ t, grades, absences, studentData }) {
   return <Tabs.Root defaultValue="grades" className="panel records">
     <Tabs.List className="tabs" aria-label={t('Евиденција ученика')}>
       <Tabs.Trigger value="grades"><ClipboardList size={17}/>{t('Оцене')}</Tabs.Trigger>
+      {studentData&&<Tabs.Trigger value="data"><Users size={17}/>{t('Подаци')}</Tabs.Trigger>}
       <Tabs.Trigger value="absences"><CalendarDays size={17}/>{t('Изостанци')}</Tabs.Trigger>
     </Tabs.List>
     <Tabs.Content value="grades"><GradeTimeline t={t} grades={grades}/></Tabs.Content>
+    {studentData&&<Tabs.Content value="data">{studentData}</Tabs.Content>}
     <Tabs.Content value="absences"><AbsenceList t={t} absences={absences}/></Tabs.Content>
   </Tabs.Root>;
 }

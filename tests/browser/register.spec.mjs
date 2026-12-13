@@ -9,7 +9,7 @@ const mailpit = 'http://localhost:' + (process.env.MAILPIT_PORT ?? '8025');
 const control = (...args) => execFileSync('docker',['compose',...args],{ encoding:'utf8',stdio:['ignore','pipe','pipe'] });
 const fixture = (...args) => JSON.parse(control('exec','-T','api-staff','node','tests/fixture.mjs',...args));
 const picture = async (page,project,name) => {
-  const path = resolve('test-results/screenshots',project);
+  const path = resolve(process.env.VERIFY_OUTPUT??'test-results','screenshots',project);
   mkdirSync(path,{ recursive:true });
   await page.screenshot({ path:resolve(path,name+'.png'),animations:'disabled' });
 };

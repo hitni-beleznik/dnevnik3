@@ -18,14 +18,14 @@ const missing = () => new Failure(404,'record_unavailable');
 const rows = async (client,statement,values) => (await client.query(statement,values)).rows;
 const first = async (...args) => (await rows(...args))[0];
 
-export async function schoolScope(client,{ school,year },roles) {
+export async function schoolScope(client,{ school,year },roles,{historical=false}={}) {
   const match = await first(client,`
     select $1::uuid as school,y.id as year,y.starts_on,y.ends_on,y.term2_starts_on,
       app.has_role($1,'coordinator') as coordinator,app.has_role($1,'director') as director
-    from school_years y where y.id=$2 and y.is_current and (
+    from school_years y where y.id=$2 and (y.is_current or $4) and (
       app.has_role($1,variadic $3::member_role[]) or
       ('region'=any($3) and app.has_regional_office() and app.can_inspect_school($1))
-    )`,[school,year,roles]);
+    )`,[school,year,roles,historical]);
   if (!match) throw denied();
   return match;
 }
@@ -47,13 +47,14 @@ export function schoolRoutes(app,prefix,{ security }) {
 
   app.get(base,noInput,req=>security.run(req,async client=>{
     const schools = await rows(client,`
-      select s.id,s.name,app.has_role(s.id,'coordinator') as coordinator,
+      select s.id,s.name,s.level,app.has_role(s.id,'coordinator') as coordinator,
         app.has_role(s.id,'secretary') as secretary,app.has_role(s.id,'director') as director,
         app.has_role(s.id,'pedagogue') as pedagogue,
         app.has_regional_office() and app.can_inspect_school(s.id) as region
       from schools s where app.has_role(s.id,'coordinator','director','pedagogue','secretary')
         or app.has_regional_office() and app.can_inspect_school(s.id) order by s.name,s.id`);
-    return { schools,year:await first(client,'select id,starts_on,ends_on from school_years where is_current') };
+    const years=await rows(client,'select id,label,starts_on,ends_on,is_current from school_years order by starts_on desc');
+    return { schools,years,year:years.find(year=>year.is_current) };
   }));
 
   get('/setup',['coordinator'],async (client,{school,year})=>({

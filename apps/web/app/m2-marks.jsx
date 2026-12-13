@@ -198,12 +198,13 @@ export function TermGrades({ t,entry,pupils,cache,revision,outbox,write,onBack }
     <section className="panel">
       <ul className="m2-list">{pupils.map(pupil=>{
         const proposal = proposals.get(pupil.id);
-        const closed = resource.data?.council?.status==='closed';
+        const closed = resource.data?.council?.status==='closed' || proposal?.exam;
         const upcoming = term==='2' && today()<entry.term2_starts_on;
         return <li key={pupil.id}>
           <strong>{t(name(pupil))}</strong>
           {term===currentTerm(entry) && entry.numeric_grades && <p className="muted">{t('Оцене у полугодишту')} {pupil.term_grade_count} / {entry.grade_minimum}</p>}
-          {proposal && <p>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}
+          {proposal?.exam && <p>{t('Оцена са испита')} · {proposal.final_value}</p>}
+          {proposal && !proposal.exam && <p>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}
             {(proposal.final_value||proposal.final_descriptive) && <>
               {' → '}{proposal.final_value ?? t(proposal.final_descriptive)}</>}</p>}
           {closed && !proposal && <p>{t('Полугодиште је закључено.')}</p>}
@@ -320,7 +321,7 @@ export function Council({ t,entry,cache,revision,outbox,write,onBack }) {
             return <div key={subject.id} className="council-subject stack">
               <strong>{t(subject.name)}</strong>
               {!proposal ? <small>{t('Недостаје предложена оцена')}</small> :
-                council?.status==='closed' ? <span>{proposal.final_value ?? t(proposal.final_descriptive??'—')}</span> : <>
+                proposal.exam || council?.status==='closed' ? <span>{proposal.final_value ?? t(proposal.final_descriptive??'—')}</span> : <>
                   <small>{t('Предлог')} · {proposal.proposed_value ?? t(proposal.proposed_descriptive)}</small>
                   {proposal.proposed_value == null ? <input aria-label={label} name={'final:'+proposal.id} required defaultValue={proposal.proposed_descriptive} maxLength={2000}/> :
                     <select aria-label={label} name={'final:'+proposal.id} defaultValue={proposal.proposed_value}>

@@ -3,7 +3,8 @@
 import { generateKeyPairSync,randomUUID } from 'node:crypto';
 import { test,expect,seedTeacher,authenticator,staffSignIn,setupLink,sql,one,scan,expectNoSideScroll,mailFor,origin,clearRateLimits } from './support/qa.mjs';
 import { apiSession,call } from './support/m2.mjs';
-import { scopeOf,office,seedRole,giveAddress,totp,rawPost,openOffice,button,mailCount } from './support/m3.mjs';
+import { captureM4 } from './support/m4.mjs';
+import { scopeOf,office,seedRole,seedRegional,giveAddress,totp,rawPost,openOffice,button,mailCount } from './support/m3.mjs';
 
 const publicKey = () => generateKeyPairSync('ec',{ namedCurve:'prime256v1' }).publicKey.export({ format:'der',type:'spki' }).toString('base64url');
 const credential = user => sql('insert into webauthn_credentials(user_id,credential_id,public_key,sign_count) values($1,$2,$3,0)',
@@ -64,11 +65,11 @@ test.describe('KEY security keys from the staff register',() => {
     expect(mailCount(data.school,'setup')).toBe(0);
   });
 
-  test('KEY-E1b key for an administrator requires two directors from the same school',async ({request})=>{
+  test('KEY-E1b key for an administrator requires a director and a distinct coordinator or regional inspector',async ({request,page,context},info)=>{
     const data=seedTeacher();
     const scope=scopeOf(data);
     const who=apiSession(data.director);
-    const second=seedRole(data.school,'director');
+    const second=seedRegional();
     const desk=office(request,who,scope);
     giveAddress(data.coordinator);
     const co=office(request,apiSession(data.coordinator),scope);
@@ -78,10 +79,34 @@ test.describe('KEY security keys from the staff register',() => {
     const cmd={request:proposal.body.id};
     expect((await desk.post('hardware-requests/approve',cmd)).status).toBe(403);
     expect((await desk.post('hardware-requests/approve',cmd,apiSession(seedTeacher().director))).status).toBe(403);
+    expect((await desk.post('hardware-requests/approve',cmd,seedRole(data.school,'director'))).status).toBe(403);
+    expect((await desk.post('hardware-requests/approve',cmd,seedRegional({outsider:true}))).status).toBe(403);
+    expect((await co.post('hardware-requests/approve',cmd)).status).toBe(403);
     expect(mailCount(data.school,'setup')).toBe(0);
-    expect((await desk.post('hardware-requests/approve',cmd,second)).status).toBe(200);
+    expect((await desk.get('hardware-requests',{},second)).body).toContainEqual(expect.objectContaining({id:cmd.request,can_approve:true}));
+    await authenticator(context,page);
+    await staffSignIn(page,setupLink(second.id));
+    await openOffice(page);
+    await page.getByRole('main').getByRole('combobox',{name:'Школа',exact:true}).selectOption(data.school);
+    await button(page,'Безбедносни кључеви управе').click();
+    await expect(button(page,'Одобри издавање кључа')).toBeVisible();
+    await captureM4(page,info,'administrator-key-approval');
+    await button(page,'Одобри издавање кључа').click();
+    await expect(page.getByText('Нема захтева за одобрење.')).toBeVisible();
     expect((await desk.post('hardware-requests/approve',cmd,second)).status).toBe(200);
     expect(mailCount(data.school,'setup')).toBe(1);
+    const secretary=seedRole(data.school,'secretary');
+    giveAddress(secretary.id);
+    const next=await desk.post('hardware-requests',{user:secretary.id});
+    expect(next.status).toBe(200);
+    expect((await co.post('hardware-requests/approve',{request:next.body.id})).status).toBe(200);
+    expect(mailCount(data.school,'setup')).toBe(2);
+    giveAddress(data.director);
+    const own=await desk.post('hardware-requests',{user:data.director});
+    expect(own.status).toBe(200);
+    expect((await desk.post('hardware-requests/approve',{request:own.body.id})).status).toBe(403);
+    expect((await co.post('hardware-requests/approve',{request:own.body.id})).status).toBe(200);
+    expect(mailCount(data.school,'setup')).toBe(3);
   });
 
   test('KEY-E2 the key link works once, opens a shared-computer session and leaves the old passkey valid',async ({ page,context,request }) => {

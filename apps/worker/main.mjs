@@ -1,3 +1,4 @@
+import { documentTasks } from './documents.mjs';
 import { importTasks } from './imports.mjs';
 import { mailTasks } from './mail.mjs';
 import { run, Logger } from 'graphile-worker';
@@ -122,6 +123,7 @@ async function deadLetter(connection,key,task,attempts) {
 const tasks = {
   signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()'),
   imports:importTasks(db,importDb),
+  documents:documentTasks(db),
   mail:mailTasks(db,deadLetter),
 };
 const runner = await run({

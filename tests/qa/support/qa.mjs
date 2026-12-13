@@ -328,7 +328,7 @@ export const test = base.extend({
     // Evidence for the bug report: what the screen looked like at the end of a case that reproduces a bug.
     const bug = /\[(BUG-\d+)\]/.exec(info.title);
     if (bug) {
-      const folder = resolve('test-results/qa/bugs');
+      const folder = resolve(process.env.QA_OUTPUT??'test-results/qa','bugs');
       mkdirSync(folder,{ recursive:true });
       const pages = context.pages();
       for (const [index,page] of pages.entries()) {
@@ -341,7 +341,7 @@ export const test = base.extend({
   mobile:async ({},use,info) => { await use(info.project.name === 'mobile'); },
   shot:async ({},use,info) => {
     await use(async (page,name) => {
-      const folder = resolve('test-results/qa/auto',info.project.name);
+      const folder = resolve(process.env.QA_OUTPUT??'test-results/qa','auto',info.project.name);
       mkdirSync(folder,{ recursive:true });
       await page.screenshot({ path:resolve(folder,name + '.png'),animations:'disabled',fullPage:true });
     });
@@ -445,7 +445,7 @@ export const OFFLINE_NOISE = /ERR_INTERNET_DISCONNECTED|ERR_FAILED|ERR_NETWORK_C
 export const status = code => new RegExp('status of ' + code + '|5xx: ' + code);
 
 export function m2Screenshot(page,info,screen) {
-  const folder = resolve('test-results/screenshots',info.project.name);
+  const folder = resolve(process.env.QA_OUTPUT??'test-results/qa','screenshots',info.project.name);
   mkdirSync(folder,{ recursive:true });
   return page.screenshot({ path:resolve(folder,screen+'.png'),animations:'disabled',fullPage:true });
 }

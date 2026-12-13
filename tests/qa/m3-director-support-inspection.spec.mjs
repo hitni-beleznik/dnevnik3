@@ -341,10 +341,10 @@ test.describe('INS inspection remarks',() => {
     await authenticator(context,page);
     await staffSignIn(page,setupLink(inspector.id));
     await button(page,'Управа школе').click();
-    await page.getByLabel('Школа').selectOption(data.school);
+    await page.getByRole('combobox',{name:'Школа',exact:true}).selectOption(data.school);
     await button(page,'Преглед дневника').click();
     await expect(page.getByRole('heading',{ name:'Преглед дневника',exact:true })).toBeVisible();
-    await page.getByLabel('Одељење').selectOption({ label:data.label });
+    await page.getByRole('combobox',{name:'Одељење',exact:true}).selectOption({ label:data.label });
     await page.getByLabel('Напомена',{ exact:true }).fill('Проверити оправдања изостанака за новембар.');
     await scan(page,'S33 inspection, regional entry');
     await expectNoSideScroll(page);

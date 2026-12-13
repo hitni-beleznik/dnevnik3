@@ -291,7 +291,7 @@ test.describe('GRP groups',() => {
     await authenticator(context,page);
     await staffSignIn(page,setupLink(data.coordinator));
     await openOffice(page,'Групе');
-    await page.getByLabel('Одељење').selectOption({ label:data.label });
+    await page.getByRole('combobox',{name:'Одељење',exact:true}).selectOption({ label:data.label });
     await page.getByLabel('Назив групе').fill('Енглески језик, почетна група');
     await button(page,'Додај групу').click();
     await expect(page.getByRole('status')).toHaveText('Сачувано.');
