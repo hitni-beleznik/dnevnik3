@@ -1,14 +1,16 @@
 {
-  "name":"Отворени регистар",
-  "short_name":"Регистар",
+  "name":"Разредник",
+  "short_name":"Разредник",
   "lang":"sr-Cyrl",
+  "description":"школски дневник отвореног кода",
   "display":"standalone",
   "start_url":"/",
   "scope":"/",
   "background_color":"#f5f6f8",
-  "theme_color":"#2b4fc7",
+  "theme_color":"#5b2a86",
   "icons":[
     {"src":"/icon-192.png","sizes":"192x192","type":"image/png"},
-    {"src":"/icon-512.png","sizes":"512x512","type":"image/png"}
+    {"src":"/icon-512.png","sizes":"512x512","type":"image/png"},
+    {"src":"/maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
   ]
 }

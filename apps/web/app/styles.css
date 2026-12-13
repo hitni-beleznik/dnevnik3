@@ -118,3 +118,20 @@ thead th { position:sticky; top:0; white-space:nowrap; background:var(--color-bg
   .timeline { display:block; }
   .student-header { align-items:flex-start; flex-direction:column; }
 }
+
+.date-field { position:relative; display:grid; gap:5px; font-size:.875rem; font-weight:650; }
+.date-field .date-desktop,.date-mobile > span { display:flex; justify-content:space-between; gap:12px; }
+.date-mobile { display:none; position:relative; border:1px solid var(--color-border-input); border-radius:8px; }
+.date-mobile > span { padding:10px; align-items:center; min-height:44px; }
+.date-mobile input { position:absolute; inset:0; opacity:0; }
+.date-mobile:focus-within { outline:2px solid var(--color-focus); outline-offset:3px; }
+.calendar { position:absolute; z-index:4; top:100%; left:0; margin-top:5px; padding:10px; width:min(340px,78vw);
+  background:var(--color-bg); border:1px solid var(--color-border); border-radius:8px; box-shadow:var(--shadow-pop); }
+.calendar-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; text-align:center; margin:7px 0; }
+.calendar-days button { padding:3px; min-height:38px; border-color:transparent; }
+.calendar-days button[aria-pressed=true] { background:var(--color-accent); color:var(--color-on-accent); }
+.calendar-days button[aria-current=date] { border-color:var(--color-focus); }
+@media (pointer:coarse) {
+  .date-mobile { display:block; }
+  .date-field .date-desktop,.date-field .calendar { display:none; }
+}

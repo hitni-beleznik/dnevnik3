@@ -5,8 +5,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 
 export const name = pupil => pupil.first_name + ' ' + pupil.last_name;
-export const today = () => new Intl.DateTimeFormat('sv-SE',{ timeZone:'Europe/Belgrade' }).format(new Date());
-export const displayDate = value => value ? value.slice(0,10).split('-').reverse().join('.') + '.' : '—';
+import { DateField, displayDate, today } from './date-field.jsx';
+export { displayDate };
 const statuses = { unresolved:'Нерешено',justified:'Оправдано',unjustified:'Неоправдано' };
 const kinds = { oral:'Усмено',written:'Писмено',test:'Тест',homework:'Домаћи',activity:'Активност',other:'Остало' };
 
@@ -18,13 +18,13 @@ export function Overview({ t,assignments,onSelect }) {
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
-    {!assignments.length && <div className="panel">{t('Немате додељена одељења у овој школској години.')}</div>}
+    {!assignments.length && <div className="panel">{t('Још немате одељења. Координатор школе вас додаје.')}</div>}
     <div className="assignment-grid">{assignments.map(entry => <section key={entry.id} className="panel class-card">
       <div className="class-top"><div className="icon-tile"><BookOpen size={22}/></div>
       {entry.class_teacher && <span className="badge accent">{t('Разредни старешина')}</span>}</div>
       <h2>{entry.label}</h2><p>{t(entry.subject)}</p>
       <div className="actions">
-        <button className="primary" onClick={() => onSelect(entry,'lesson')}><Plus size={17}/>{t('Додај час')}</button>
+        <button className="primary" onClick={() => onSelect(entry,'lesson')}><Plus size={17}/>{t('Упиши час')}</button>
         <button onClick={() => onSelect(entry,'roster')}><Users size={17}/>{t('Именик')}</button>
       </div>
     </section>)}</div>
@@ -33,6 +33,7 @@ export function Overview({ t,assignments,onSelect }) {
 
 export function Lesson({ t,pupils,entry,onSave,onBack }) {
   const [absences,setAbsences] = useState([]);
+  const [focused,setFocused] = useState(0);
   const [period,setPeriod] = useState(1);
   const [block,setBlock] = useState(false);
   const [busy,setBusy] = useState(false);
@@ -54,7 +55,7 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
     <div className="heading"><div><p className="context">{entry.label} · {t(entry.subject)}</p><h1>{t('Нови час')}</h1></div></div>
     <div className="panel stack">
       <div className="form-row">
-        <label>{t('Датум *')}<input type="date" name="date" required defaultValue={today()}/></label>
+        <DateField t={t}/>
         <label>{t('Час *')}<input type="number" min="0" max={block ? '11':'12'} name="period" required value={period}
           onChange={event => setPeriod(event.currentTarget.value === '' ? '' : Number(event.currentTarget.value))}/></label>
         <label className="check"><input type="checkbox" checked={block} onChange={event => setBlock(event.target.checked)}/>{t('Блок час')}</label>
@@ -68,9 +69,21 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
         {t('Одсутно')}: {absences.length} / {pupils.length}</p></div>
         <button type="button" onClick={() => setAbsences([])}>{t('Сви присутни')}</button>
       </div>
-      <div className="pupils">{pupils.map(pupil => {
+      <div className="pupils" role="group" aria-label={t('Изостанци')} onKeyDown={event => {
+        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+        const current = buttons.indexOf(event.target);
+        if (current < 0) return;
+        const columns = getComputedStyle(event.currentTarget).gridTemplateColumns.split(' ').length;
+        const offset = { ArrowLeft:-1,ArrowRight:1,ArrowUp:-columns,ArrowDown:columns }[event.key];
+        event.preventDefault();
+        if (event.key === 'ArrowLeft' && current % columns === 0) return;
+        if (event.key === 'ArrowRight' && current % columns === columns-1) return;
+        buttons[current+offset]?.focus();
+      }}>{pupils.map((pupil,index) => {
         const absent = absences.includes(pupil.id);
         return <button type="button" role="checkbox" aria-checked={absent} className={absent?'absent':''}
+          tabIndex={index===focused ? 0 : -1} onFocus={() => setFocused(index)}
           onClick={() => toggle(pupil.id)} key={pupil.id}>
           <span className="roll">{pupil.roll_no}</span><span>{t(name(pupil))}
           {absent && <small>{t('Одсутан/на')}</small>}</span>{absent && <Check size={16}/>}
@@ -168,7 +181,7 @@ export function GradeDialog({ t,entry,student,onSave }) {
         </div></fieldset>
         <div className="form-row"><label>{t('Врста *')}<select name="kind">{Object.entries(kinds).map(([key,label]) =>
           <option key={key} value={key}>{t(label)}</option>)}</select></label>
-          <label>{t('Датум *')}<input type="date" name="date" required defaultValue={today()}/></label></div>
+          <DateField t={t}/></div>
         <label>{t('Напомена')}<textarea name="note" maxLength={300}/></label>
         <div className="actions"><button type="submit" className="primary" disabled={busy || !value}>{t('Сачувај оцену')}</button>
           <Dialog.Close disabled={busy}>{t('Откажи')}</Dialog.Close></div>
@@ -188,7 +201,7 @@ export function RecordsTabs({ t, grades, absences }) {
   </Tabs.Root>;
 }
 
-export function OfflineNotice({ t }) {
+export function OfflineNotice({ t, serverDown }) {
   return <div className="notice" role="status"><CloudOff size={20}/>
-    <span>{t('Веза је прекинута. Уноси се чувају на уређају и биће послати кад се веза врати.')}</span></div>;
+    <span>{t(serverDown ? 'Сервер тренутно не ради. Ви можете да наставите, све се чува на уређају. Стање: status.razrednik.rs' : 'Сачувано на уређају. Послаће се чим се врати мрежа.')}</span></div>;
 }

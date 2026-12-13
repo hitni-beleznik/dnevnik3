@@ -2,8 +2,7 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { fromBase64url } from '../../../packages/sync/signature.mjs';
-import { api,login,sync } from './client.mjs';
+import { api,login,subscribeToPush,sync } from './client.mjs';
 import { db,operations,queue,save,saved } from './local.mjs';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
 
@@ -21,7 +20,7 @@ function useText() {
   const [latin,setLatin] = useState(false);
   useEffect(() => { setLatin(localStorage.getItem('dnevnik-script') === 'latin'); },[]);
   useEffect(() => {
-    document.documentElement.lang = latin ? 'sr-Latn' : 'sr-Cyrl';
+    document.documentElement.lang = latin ? 'sr-Latn' : 'sr';
     document.querySelector('#demo-ribbon').textContent = latin ? 'DEMO · Izmišljeni podaci' : 'DEMO · Измишљени подаци';
   },[latin]);
   return [latin ? translate : identity,latin,() => setLatin(previous => {
@@ -33,6 +32,7 @@ function useText() {
 export default function Register() {
   const [t,latin,toggleScript] = useText();
   const [plane,setPlane] = useState('staff');
+  const [origins,setOrigins] = useState({});
   const [link,setLink] = useState('');
   const [ready,setReady] = useState(false);
   const [account,setAccount] = useState();
@@ -45,6 +45,7 @@ export default function Register() {
   const [outbox,setOutbox] = useState([]);
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
+  const [savedLesson,setSavedLesson] = useState('');
   const syncFlight = useRef(false);
   const assignment = snapshot?.assignments.find(entry => entry.id === selected);
   const pupils = snapshot?.rosters.find(entry => entry.assignment === selected)?.pupils ?? [];
@@ -55,9 +56,30 @@ export default function Register() {
     let active = true;
     const url = new URL(location.href);
     const current = url.searchParams.get('plane') === 'parent' ? 'parent' : 'staff';
-    const fragment = new URLSearchParams(location.hash.slice(1));
-    const key = fragment.get(current === 'staff' ? 'setup' : 'invite');
-    if (key) history.replaceState(null,'',url.pathname+url.search);
+    function readLink() {
+      const fragment = new URLSearchParams(location.hash.slice(1));
+      const key = fragment.get(current === 'staff' ? 'setup' : 'invite');
+      if (key) history.replaceState(null,'',location.pathname+location.search);
+      return key;
+    }
+    let key = readLink();
+    function onFragment() {
+      const incoming = readLink();
+      if (incoming) {
+        key = incoming;
+        setAccount(undefined);
+        setLink(incoming);
+        setMessage('');
+        setReady(true);
+      } else if (location.hash==='#security') {
+        setView('security');
+      }
+    }
+    window.addEventListener('hashchange',onFragment);
+    if (location.hash==='#security') setView('security');
+    fetch('/plane-config.json').then(response => response.json()).then(config => {
+      if (active) setOrigins(config);
+    }).catch(() => {});
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     async function boot() {
       setPlane(current);
@@ -65,7 +87,7 @@ export default function Register() {
       setOffline(!navigator.onLine);
       if (!key) {
         const previous = await saved('account:' + current);
-        if (!active) return;
+        if (!active || key) return;
         setAccount(previous);
         if (previous && current === 'staff') {
           setSnapshot(await saved('snapshot:' + previous.user));
@@ -77,7 +99,10 @@ export default function Register() {
     boot().catch(() => {
       if (active) { setReady(true); setMessage('Складиште на уређају није доступно.'); }
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener('hashchange',onFragment);
+    };
   },[]);
 
   const refresh = useCallback(async () => {
@@ -123,7 +148,7 @@ export default function Register() {
     try {
       const current = await login(plane,plane === 'staff' && link ? link : undefined,plane === 'parent' && link ? link : undefined);
       setLink('');
-      setView('home');
+      setView(location.hash==='#security'?'security':'home');
       if (plane === 'staff') {
         setSnapshot(await saved('snapshot:' + current.user));
         setOutbox(await operations(current.device));
@@ -137,10 +162,10 @@ export default function Register() {
   async function write(payload) {
     setMessage('');
     try {
-      await queue(account,assignment,payload);
+      const id = await queue(account,assignment,payload);
       setOutbox(await operations(account.device));
       refresh();
-      return true;
+      return id;
     } catch (error) {
       setMessage(messages[error.message] || 'Унос није сачуван. Покушајте поново.');
       return false;
@@ -170,6 +195,9 @@ export default function Register() {
     } catch { setMessage('Одјава није успела. Покушајте када се веза врати.'); }
   }
 
+  const lessonStatus = outbox.find(op=>op.id===savedLesson)?.status;
+  const notice = message || (view==='home' && lessonStatus==='applied' ? 'Час је уписан.' :
+    view==='home' && lessonStatus==='pending' ? 'Сачувано на уређају. Послаће се чим се врати мрежа.' : '');
   const pendingStudentGrades = student && outbox.filter(op => op.payload.type === 'grade' && op.payload.student === student.id && op.assignment === assignment?.id
     && op.status !== 'conflict' && op.status !== 'rejected' && !card?.grades.some(grade => grade.id === op.id))
     .map(op => ({ id:op.id,value:op.payload.value,kind:op.payload.kind,graded_on:op.payload.date,
@@ -178,7 +206,7 @@ export default function Register() {
   return <>
     <header className="top"><div className="top-inner">
       <button className="brand plain" onClick={()=>setView('home')}><img src="/mark.svg" alt="" width="34" height="34"/>
-        <span>{t('Отворени регистар')}</span></button>
+        <span>{t('Разредник')}</span></button>
       {account && plane==='staff' && <span className="school">{t(snapshot?.assignments[0]?.school_name || 'Школски регистар')}</span>}
       <nav aria-label={t('Подешавања')}>
         {account && plane==='staff' && <button className={'sync badge ' + (conflicts?'bad':waiting||offline?'warn':'good')}
@@ -191,18 +219,22 @@ export default function Register() {
       </nav>
     </div></header>
     <main className={account?'shell':'shell login-shell'}>
-      {message && <div className="notice error" role="alert">{t(message)}</div>}
+      {notice && <div className="notice" role="status">{t(notice)}</div>}
       {!ready ? <p className="muted">{t('Учитавање…')}</p> : !account ?
         <section className="panel login">
           <div className="icon-tile"><KeyRound size={25}/></div>
           <p className="context">{t(plane==='staff'?'За наставнике':'За родитеље')}</p>
           <h1>{t(link ? (plane==='staff'?'Подесите приступ':'Прихватите позив') : 'Пријава')}</h1>
-          <p className="muted">{t('Користите приступни кључ на телефону или рачунару.')}</p>
-          <button className="primary" disabled={busy} onClick={signIn}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Настави приступним кључем')}</button>
-          <a href={plane==='staff'?'/?plane=parent':'/'}>{t(plane==='staff'?'Пријава за родитеље':'Пријава за наставнике')}</a>
+          <p className="muted">{t(link && plane==='staff' ? 'Овај уређај ће бити ваш кључ. Без лозинке.' : 'Пријавите се кључем на овом уређају')}</p>
+          <button className="primary" disabled={busy} onClick={signIn}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Пријави ме')}</button>
+          <a href={plane==='staff'?(origins.parent || '') + '/?plane=parent':(origins.staff || '') + '/'}>{t(plane==='staff'?'Пријава за родитеље':'Пријава за наставнике')}</a>
         </section> : <>
-          {offline && plane==='staff' && <OfflineNotice t={t}/>}
-          {view==='security' ? <Security t={t} plane={plane} onBack={()=>setView('home')} logout={logout}/> :
+          {offline && plane==='staff' && <OfflineNotice t={t} serverDown={typeof navigator !== 'undefined' && navigator.onLine}/>}
+          {view==='security' ? <Security t={t} plane={plane} onBack={()=>setView('home')} logout={logout} onClosed={async text => {
+              await db.state.delete('account:' + plane);
+              if (plane==='parent') await db.state.delete('key:parent');
+              setAccount(undefined); setView('home'); setMessage(text);
+            }}/> :
             plane==='parent' ? <Parent t={t} account={account} onExpired={() => {
               db.state.delete('account:parent');
               setAccount(undefined);
@@ -211,7 +243,7 @@ export default function Register() {
             view==='sync' ? <SyncPanel t={t} outbox={outbox} onBack={()=>setView('home')} refresh={refresh}/> :
             !snapshot ? <p className="muted">{t('Преузимање одељења…')}</p> :
             view==='lesson' && assignment ? <Lesson t={t} entry={assignment} pupils={pupils} onBack={()=>setView('home')}
-              onSave={async payload => { if (await write(payload)) setView('home'); }}/> :
+              onSave={async payload => { const id = await write(payload); if (id) { setSavedLesson(id); setView('home'); } }}/> :
             view==='roster' && assignment ? <Roster t={t} entry={assignment} pupils={pupils} onStudent={selectStudent}
               onBack={()=>setView('home')}/> :
             view==='student' && assignment && student ? <>
@@ -242,7 +274,7 @@ function SyncPanel({ t,outbox,onBack,refresh }) {
         <ul className="timeline always">{outbox.toReversed().slice(0,40).map(op => <li key={op.id}>
           <BookOpen size={19}/><div><strong>{t(op.payload.type==='lesson'?op.payload.topic:'Оцена '+op.payload.value)}</strong>
             <small>{displayDate(op.payload.date)}{op.reason && ' · ' + t(op.reason==='slot_taken'?
-              'Час у овом термину је већ уписан. Унесите час у другом термину.':'Проверите податке и поново унесите запис.')}</small></div>
+              'Овај час је већ уписан. Погледајте шта да задржите.':'Проверите податке и поново унесите запис.')}</small></div>
           <span className={'badge '+(op.status==='applied'?'good':op.status==='pending'?'warn':'bad')}>
             {t({ pending:'Чека слање',applied:'Послато',conflict:'Сукоб',rejected:'Одбијено' }[op.status])}</span>
         </li>)}</ul>}
@@ -250,7 +282,7 @@ function SyncPanel({ t,outbox,onBack,refresh }) {
   </>;
 }
 
-function Security({ t,plane,onBack,logout }) {
+function Security({ t,plane,onBack,logout,onClosed }) {
   const [sessions,setSessions] = useState([]);
   const [devices,setDevices] = useState([]);
   const [alerts,setAlerts] = useState([]);
@@ -259,7 +291,7 @@ function Security({ t,plane,onBack,logout }) {
     try {
       const [list,hardware,notices] = await Promise.all([api(plane,'/me/sessions'),api(plane,'/me/devices'),
         plane==='staff' ? api(plane,'/notifications') : Promise.resolve([])]);
-      setSessions(list); setDevices(hardware); setAlerts(notices.filter(item=>['login_alert','transfer_guardian_disabled','class_teacher_changed'].includes(item.kind)));
+      setSessions(list); setDevices(hardware); setAlerts(notices.filter(item=>['login_alert','security_incident','transfer_guardian_disabled','class_teacher_changed'].includes(item.kind)));
     } catch { setStatus('Подаци о пријавама тренутно нису доступни.'); }
   },[plane]);
   useEffect(()=>{ refresh(); },[refresh]);
@@ -271,14 +303,24 @@ function Security({ t,plane,onBack,logout }) {
       await refresh();
     } catch { setStatus('Опозив није извршен. Покушајте поново.'); }
   }
+  async function closeAccess(incident) {
+    if (!window.confirm(t(incident ? 'Одјавити све уређаје и опозвати приступне кључеве?' :
+      'Уклонити родитељски налог? Школски записи детета остају сачувани.'))) return;
+    try {
+      await api(plane,incident ? '/me/security-incident' : '/me/account',{ method:incident ? 'POST' : 'DELETE' });
+      await onClosed(incident ?
+        (plane==='staff' ? 'Све пријаве су опозване. Затражите нову везу од координатора.' :
+          'Све пријаве су опозване. Затражите нови позив школе.') : 'Родитељски налог је уклоњен.');
+    } catch { setStatus('Промена није сачувана. Покушајте поново.'); }
+  }
   return <>
     <Back t={t} onClick={onBack}/>
     <div className="heading"><div><p className="context"><Shield size={16}/> {t('Приступ налогу')}</p><h1>{t('Безбедност')}</h1></div>
       <button onClick={logout}><LogOut size={17}/>{t('Одјави се')}</button></div>
     {status && <div className="notice" role="status">{t(status)}</div>}
     <section className="panel">
-      <div className="split"><div><h2>{t('Пријаве')}</h2><p className="muted">{t('Ако не препознајете пријаву, опозовите све остале сесије.')}</p></div>
-        <button className="danger" onClick={()=>revoke('/me/sessions',{ mode:'others' })}>{t('Нисам ја')}</button></div>
+      <div className="split"><div><h2>{t('Пријаве')}</h2><p className="muted">{t('Неко се управо пријавио на ваш налог. Ако то нисте ви, притисните „Нисам ја“.')}</p></div>
+        <button className="danger" onClick={()=>closeAccess(true)}>{t('Нисам ја')}</button></div>
       <ul className="timeline always">{sessions.map(session=><li key={session.id}><Smartphone size={20}/>
         <div><strong>{t(session.label ?? 'Уређај')}</strong><small>{displayDate(session.created_at)}</small></div>
         <span className={'badge ' + (session.revoked_at?'bad':session.current?'good':'accent')}>
@@ -290,10 +332,19 @@ function Security({ t,plane,onBack,logout }) {
         {device.current ? <span className="badge good">{t('Овај уређај')}</span> : device.revoked_at ?
           <span className="badge bad">{t('Опозван')}</span> :
           <button onClick={()=>revoke('/me/devices',{ id:device.id })}>{t('Опозови')}</button>}</li>)}</ul></section>
+    {plane==='staff' && <section className="panel"><h2>{t('Упозорења о пријави')}</h2>
+      <button onClick={async () => {
+        try {
+          setStatus(await subscribeToPush(plane) ? 'Обавештења су укључена.' : 'Дозволите обавештења у прегледачу.');
+        } catch { setStatus('Обавештења тренутно нису доступна.'); }
+      }}>{t('Укључи обавештења о пријави')}</button></section>}
+    {plane==='parent' && <section className="panel"><h2>{t('Родитељски налог')}</h2>
+      <button className="danger" onClick={()=>closeAccess(false)}>{t('Уклони мој налог')}</button></section>}
     {alerts.length > 0 && <section className="panel"><h2>{t('Упозорења')}</h2>
       <ul className="timeline always">{alerts.map((alert,index)=><li key={index}><Bell size={18}/>
         <div>{t({
           login_alert:'Пријава са новог уређаја',
+          security_incident:'Пријављен је безбедносни догађај. Проверите приступ налогу.',
           transfer_guardian_disabled:'Приликом премештаја утврђен је онемогућен приступ старатеља.',
           class_teacher_changed:'Промењен је разредни старешина.',
         }[alert.kind])}</div><small>{displayDate(alert.created_at)}</small></li>)}</ul></section>}
@@ -308,6 +359,7 @@ function Parent({ t,account,onExpired }) {
   const [view,setView] = useState('summary');
   const [status,setStatus] = useState('');
   const [push,setPush] = useState('');
+  const [prefs,setPrefs] = useState({ email_mode:'off',push_enabled:true });
   const retries = useRef(0);
 
   useEffect(() => {
@@ -344,17 +396,20 @@ function Parent({ t,account,onExpired }) {
     return () => { active = false; clearInterval(timer); };
   },[selected]);
 
+  useEffect(() => { api('parent','/notification-prefs').then(setPrefs).catch(()=>{}); },[account]);
+
+  async function updatePrefs(next) {
+    const result = await api('parent','/notification-prefs',{ method:'PUT',body:next });
+    setPrefs(result);
+  }
+
   async function subscribe() {
     try {
-      if (!('serviceWorker' in navigator) || !('Notification' in window)) throw new Error();
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') { setPush('У подешавањима прегледача можете да дозволите обавештења.'); return; }
-      const { publicKey } = await api('parent','/push-key');
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.getSubscription() ||
-        await registration.pushManager.subscribe({ userVisibleOnly:true,applicationServerKey:fromBase64url(publicKey) });
-      await api('parent','/push-subscriptions',{ method:'POST',body:subscription.toJSON() });
-      await api('parent','/notification-prefs',{ method:'PUT',body:{ email_mode:'off',push_enabled:true } });
+      if (!await subscribeToPush('parent')) {
+        setPush('У подешавањима прегледача можете да дозволите обавештења.');
+        return;
+      }
+      await updatePrefs({ ...prefs,push_enabled:true });
       setPush('Обавештења су укључена.');
     } catch { setPush('Обавештења нису укључена. Проверите подешавања прегледача.'); }
   }
@@ -370,7 +425,7 @@ function Parent({ t,account,onExpired }) {
     {child && <>
       {view==='summary' ? <div className="parent-grid">
         <section className="panel"><div className="split"><h2>{t('Нове оцене')}</h2><button onClick={()=>setView('subjects')}>{t('Све оцене')}</button></div>
-          <GradeTimeline t={t} grades={grades.slice(0,5)}/></section>
+          {!grades.length && !absences.length ? <p>{t('Још нема оцена ни изостанака.')}</p> : <GradeTimeline t={t} grades={grades.slice(0,5)}/>}</section>
         <section className="panel"><h2>{t('Изостанци')}</h2><AbsenceList t={t} absences={absences}/></section>
       </div> : <>
         <Back t={t} onClick={()=>setView(view==='subjects'?'summary':'subjects')}/>
@@ -383,7 +438,12 @@ function Parent({ t,account,onExpired }) {
       <section className="panel push"><div className="icon-tile"><Bell size={22}/></div>
         <div><h2>{t('Обавештења')}</h2><p className="muted">{t('Примајте обавештења о новим оценама и изостанцима.')}</p>
           {push && <p role="status">{t(push)}</p>}</div>
-        <button onClick={subscribe}>{t('Укључи обавештења')}</button></section>
+        <div className="stack">
+          <button onClick={subscribe}>{t('Укључи обавештења')}</button>
+          <label className="check"><input type="checkbox" checked={prefs.email_mode==='daily'}
+            onChange={event => updatePrefs({ ...prefs,email_mode:event.target.checked ? 'daily' : 'off' }).catch(() =>
+              setPush('Подешавање е-поште није сачувано.'))}/>{t('Дневни преглед е-поштом')}</label>
+        </div></section>
     </>}
   </>;
 }

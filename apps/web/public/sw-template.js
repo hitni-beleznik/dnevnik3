@@ -18,14 +18,21 @@ self.addEventListener('fetch', event => {
     event.respondWith(caches.match(url.pathname).then(hit => hit || fetch(request)));
   }
 });
+const titles = {
+  grade:'Нова оцена',absence:'Нови изостанак',login_alert:'Нова пријава',
+  security_incident:'Безбедносно обавештење',transfer_guardian_disabled:'Проверите приступ старатеља',
+  class_teacher_changed:'Промењен разредни старешина',
+};
+const staffNotices = new Set(['login_alert','security_incident','transfer_guardian_disabled','class_teacher_changed']);
 self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() ?? {}; } catch { /* Use generic copy. */ }
-  event.waitUntil(self.registration.showNotification(payload.title || 'Ново обавештење', {
-    body:'Отворите регистар да бисте видели промене.', icon:'/icon-192.png', tag:payload.id || 'register-update',
+  event.waitUntil(self.registration.showNotification(titles[payload.type] || 'Ново обавештење', {
+    body:'Отворите Разредник да бисте видели промене.', icon:'/icon-192.png', tag:payload.id || 'razrednik-update',
+    data:{ path:staffNotices.has(payload.type) ? '/#security' : '/?plane=parent' },
   }));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow('/?plane=parent'));
+  event.waitUntil(self.clients.openWindow(event.notification.data?.path || '/'));
 });

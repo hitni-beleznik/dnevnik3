@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir,readFile,writeFile } from 'node:fs/promises';
 
 const root = new URL('../apps/web/out/',import.meta.url);
-const assets = ['/','/mark.svg','/icon-192.png','/icon-512.png','/manifest.webmanifest'];
+const assets = ['/','/mark.svg','/icon-192.png','/icon-512.png','/maskable.png','/favicon.ico','/manifest.webmanifest'];
 for (const file of await readdir(new URL('_next/static/',root),{ recursive:true })) {
   if (/\.(css|js)$/.test(file)) assets.push('/_next/static/' + file);
 }

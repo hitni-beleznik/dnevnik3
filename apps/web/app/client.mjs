@@ -1,5 +1,5 @@
 import { startAuthentication,startRegistration } from '@simplewebauthn/browser';
-import { sign } from '../../../packages/sync/signature.mjs';
+import { fromBase64url, sign } from '../../../packages/sync/signature.mjs';
 import { deviceFor,saved,save,operations,db } from './local.mjs';
 
 export async function api(plane,path,{ method='GET',body }={}) {
@@ -55,4 +55,15 @@ export async function sync(account) {
   if (snapshot.unchanged) return previous;
   await save('snapshot:' + account.user,snapshot);
   return snapshot;
+}
+
+export async function subscribeToPush(plane) {
+  if (!('serviceWorker' in navigator) || !('Notification' in window)) throw new Error('push_unavailable');
+  if (await Notification.requestPermission() !== 'granted') return false;
+  const { publicKey } = await api(plane,'/push-key');
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription() ||
+    await registration.pushManager.subscribe({ userVisibleOnly:true,applicationServerKey:fromBase64url(publicKey) });
+  await api(plane,'/push-subscriptions',{ method:'POST',body:subscription.toJSON() });
+  return true;
 }

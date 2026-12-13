@@ -1,14 +1,14 @@
 import './styles.css';
 
 export const metadata = {
-  title:'Отворени регистар',
-  description:'Школска евиденција за наставнике и родитеље',
+  title:'Разредник',
+  description:'школски дневник отвореног кода',
   manifest:'/manifest.webmanifest',
-  icons:{ icon:'/mark.svg',apple:'/icon-192.png' },
+  icons:{ icon:[{url:'/favicon.ico'},{url:'/mark.svg',type:'image/svg+xml'}],apple:'/icon-192.png' },
 };
 
 export default function Layout({ children }) {
-  return <html lang="sr-Cyrl"><body>
+  return <html lang="sr"><body>
     <div className="demo" id="demo-ribbon">DEMO · Измишљени подаци</div>
     {children}
   </body></html>;
