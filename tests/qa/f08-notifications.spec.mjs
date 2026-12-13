@@ -222,7 +222,7 @@ test.describe('F08 notifications',() => {
     await page.setViewportSize({ width:320,height:640 });
     await enablePush(page);
     await expectNoSideScroll(page);
-    const button = await page.getByRole('button',{ name:'Укључи обавештења' }).boundingBox();
+    const button = await page.getByRole('button',{ name:'Искључи обавештења' }).boundingBox();
     expect(button.x + button.width).toBeLessThanOrEqual(320);
     await shot(page,'f08-e13-panel-320');
   });
