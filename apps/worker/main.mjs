@@ -1,3 +1,4 @@
+import { importTasks } from './imports.mjs';
 import { mailTasks } from './mail.mjs';
 import { run, Logger } from 'graphile-worker';
 import { createClient } from 'redis';
@@ -9,6 +10,7 @@ import { pool } from '../api/db.mjs';
 import { approvedPushEndpoint } from '../api/parent.mjs';
 
 const db = pool(process.env.JOBS_DB, 4);
+const importDb = pool(process.env.IMPORT_DB,1);
 const queueDb = pool(process.env.QUEUE_DB,1);
 const redis = createClient({ url:process.env.REDIS_URL });
 redis.on('error', () => console.error('worker_valkey_error'));
@@ -119,6 +121,7 @@ async function deadLetter(connection,key,task,attempts) {
 }
 const tasks = {
   signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()'),
+  imports:importTasks(db,importDb),
   mail:mailTasks(db,deadLetter),
 };
 const runner = await run({
@@ -140,14 +143,18 @@ async function enqueue() {
       await deadLetter(db,'worker:'+job.id,job.task_identifier,job.attempts);
       await queueDb.query('select graphile_worker.complete_jobs($1::bigint[])',[[job.id]]);
     }
-    await Promise.all(Object.keys(tasks).map(task =>
+    await Promise.all(Object.keys(tasks).filter(task=>task!=='imports').map(task =>
       runner.addJob(task,{}, { jobKey:task,jobKeyMode:'unsafe_dedupe',maxAttempts:3 })));
   } finally { scheduling = false; }
 }
 await enqueue();
 const ticker = setInterval(() => enqueue().catch(() => console.error('job_enqueue_failed')),3000);
+const importTicker=setInterval(()=>runner.addJob('imports',{},{
+  jobKey:'imports',jobKeyMode:'unsafe_dedupe',maxAttempts:3,
+}).catch(()=>console.error('import_enqueue_failed')),500);
 try { await runner.promise; } finally {
+  clearInterval(importTicker);
   clearInterval(ticker);
   await redis.quit();
-  await Promise.all([db.end(),queueDb.end()]);
+  await Promise.all([db.end(),queueDb.end(),importDb.end()]);
 }

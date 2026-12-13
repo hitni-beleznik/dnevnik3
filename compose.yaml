@@ -101,11 +101,17 @@ services:
     networks: [data]
   api-staff:
     <<: *app
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz', {signal:AbortSignal.timeout(1500)}).then(r=>{if(!r.ok) process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     pull_policy: build
     build:
       context: .
       dockerfile: deploy/Dockerfile
-    command: ["node", "apps/api/main.mjs"]
+    command: ["node", "deploy/staff-supervisor.mjs"]
     environment:
       <<: *base
       TZ: ${API_TZ:-UTC}
@@ -142,6 +148,7 @@ services:
     command: ["node", "apps/worker/main.mjs"]
     environment:
       <<: *base
+      IMPORT_DB: postgres://api_staff:demo-staff@pg-primary/postgres
       JOBS_DB: postgres://svc_jobs:demo-jobs@pgbouncer:6432/primary
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}

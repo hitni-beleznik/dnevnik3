@@ -70,12 +70,15 @@ export function security({ plane, redis, db }) {
     const { rows: [state] } = await client.query('select app.standby_current($1) as current', [replayBudget]);
     if (!state.current) throw new Failure(503, 'standby_not_current');
   }
-  async function run(request, work, { write = false, credential = false } = {}) {
+  async function run(request, work, { write = false, credential = false, budget, isolated = false } = {}) {
     const keys = authenticate(request);
     await sessionRate(keys);
     const useStandby = plane === 'parent' && !write;
-    const pool = credential ? (useStandby ? db.authStandby : db.auth) : (useStandby ? db.standby : db.main);
+    const pool = isolated ? db.importRequests : credential ? (useStandby ? db.authStandby : db.auth) : (useStandby ? db.standby : db.main);
     return transaction(pool, async client => {
+      if (budget) {
+        await client.query("select set_config('statement_timeout',$1,true),set_config('transaction_timeout',$1,true)",[String(budget)]);
+      }
       if (useStandby) await standby(client);
       try {
         if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);

@@ -1,3 +1,4 @@
+import { upload as importCsv } from './support/m3.mjs';
 import { randomUUID } from 'node:crypto';
 import { test,expect } from '@playwright/test';
 import { apiSession,call,seedTeacher,today,shiftDate,push,guardianSession,parentGet } from './support/m2.mjs';
@@ -65,10 +66,9 @@ test('M3 school administration validates role and school boundaries',async ({ re
 test('M3 CSV preview, validation and retry do not duplicate records',async ({request})=>{
   const data = seedTeacher();
   const user = apiSession(data.coordinator);
-  const args = { school:data.school,year:YEAR,kind:'classes' };
-  const path = '/school-office/setup';
+  const scope = { school:data.school,year:YEAR };
   const csv = 'label,grade,shift\nVIII-17,8,B';
-  const change = (content,confirm=false) => call(request,user,'POST',path,{ ...args,csv:content,confirm });
+  const change = (content,confirm=false) => importCsv(request,user,scope,'classes',content,confirm);
   expect((await change(csv)).body.rows).toMatchObject([{ line:2,action:'create' }]);
   expect((await change('label,grade,shift\nVIII-17,9,B',true)).body.rows[0].error).toBeTruthy();
   expect((await change(csv,true)).body.applied).toBe(1);
@@ -79,7 +79,7 @@ test('CSV sets up a school across dependent files and queues guardian mail on co
   const data=seedTeacher({pupils:[]});
   const user=apiSession(data.coordinator);
   const scope={school:data.school,year:YEAR};
-  const upload=(kind,csv,confirm=true)=>call(request,user,'POST','/school-office/setup',{...scope,kind,csv,confirm});
+  const upload=(kind,csv,confirm=true)=>importCsv(request,user,scope,kind,csv,confirm);
   const run=async (kind,csv)=>{
     const preview=await upload(kind,csv,false);
     expect(preview.body).toMatchObject({committed:false,applied:0});
@@ -203,7 +203,7 @@ test('two different officers compensate a revoked session and keep the audit cha
   const lesson=await push(request,teacher,scope,{type:'lesson',assignment:data.assignment,date:today(),period:1,block:false,
     topic:'Радни дан',absences:[data.students[0].id]});
   expect(lesson.status).toBe('applied');
-  const args={session:teacher.session,reason:'Потврђена злоупотреба'};
+  const args={session:teacher.session,reason:'Потврђена злоупотреба',reported:true};
   expect((await post('/rollback',args,director)).status).toBe(409);
   expect((await call(request,teacher,'DELETE','/me/sessions',{mode:'self'})).status).toBe(200);
   expect((await post('/rollback',args,coordinator)).status).toBe(403);
@@ -273,49 +273,6 @@ test('class office, monitor overrides, consultations and child preferences enfor
   expect((await parentGet(request,parent,'/children/'+student+'/notification-prefs',r=>r.status===200&&r.body.length)).body)
     .toEqual([{kind:'grade',push_enabled:false,digest_enabled:true}]);
   expect((await parentGet(request,parent,'/children/'+student+'/schoolwork')).body.consultations[0].availability).toBe(note.availability);
-});
-
-test('director dashboard returns the 500-pupil benchmark within 200 ms after warmup',async ({request},info)=>{
-  test.setTimeout(120000);
-  const data=seedTeacher({pupils:Array.from({length:25},(_,index)=>['Ана','Искрић '+(index+1)])});
-  const director=apiSession(data.director);
-  // Match the schema benchmark's read workload and skip unrelated write triggers while loading.
-  sqlMany([
-    [`insert into classes(school_id,school_year_id,grade_level,label,shift)
-      select $1,$2,5,'V-Б'||i,'morning' from generate_series(1,19) i`,[data.school,YEAR]],
-    [`insert into teaching_assignments(school_id,class_id,subject_id,teacher_id)
-      select $1,id,$2,$3 from classes where school_id=$1 and id<>$4`,[data.school,data.math,data.teacher,data.classId]],
-    [`with new_pupils as (
-      insert into students(school_id,first_name,last_name)
-      select $1,'Демо','Ученик '||n from generate_series(1,475) n
-      returning id
-    ), pupils as (
-      select id,row_number() over(order by id) as n from new_pupils
-    ), class_set as (
-      select id,row_number() over(order by id) as n from classes where school_id=$1 and id<>$2
-    )
-    insert into enrollments(school_id,student_id,class_id,enrolled_on)
-    select $1,p.id,c.id,current_date-180 from pupils p join class_set c on c.n=(p.n-1)/25+1`,[data.school,data.classId]],
-    ['alter table grades disable trigger user'],
-    [`insert into grades(school_year_id,school_id,student_id,class_id,subject_id,teacher_id,value,kind,graded_on)
-      select $1,e.school_id,e.student_id,e.class_id,$3,$4,3,'oral',current_date-(n % 150)
-      from enrollments e cross join generate_series(1,61) n where e.school_id=$2`,
-    [YEAR,data.school,data.math,data.teacher]],
-    ['alter table grades enable trigger user'],
-  ]);
-  const path='/school-office/dashboard?'+new URLSearchParams({school:data.school,year:YEAR});
-  expect((await call(request,director,'GET',path)).status).toBe(200);
-  const samples=[];
-  for (let index=0;index<7;index++) {
-    const start=performance.now();
-    const result=await call(request,director,'GET',path);
-    samples.push(performance.now()-start);
-    expect(result.body).toEqual({lessons:0,grades:0,absences:0,requests:0});
-  }
-  samples.sort((a,b)=>a-b);
-  const median=samples[3];
-  await info.attach('dashboard-benchmark.json',{body:JSON.stringify({enrolled:500,grades:30500,median,samples}),contentType:'application/json'});
-  expect(median).toBeLessThan(200);
 });
 
 test('late lesson correction follows the signed request and two school roles',async ({request})=>{

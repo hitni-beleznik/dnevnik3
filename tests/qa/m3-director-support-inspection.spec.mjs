@@ -56,8 +56,6 @@ function benchmarkSchool() {
       where e.school_id=$1 and c.label like 'М-%' and not (c.label='М-3' and s.name='Хемија' and n=4)`,[data.school,YEAR]],
     ['alter table lessons enable trigger user'],['alter table absences enable trigger user'],['alter table grades enable trigger user'],
   ]);
-  // A bulk load leaves the planner without statistics; a school that filled up over weeks has them.
-  sqlMany([['analyze lessons'],['analyze absences'],['analyze grades'],['analyze timetable_slots'],['analyze enrollments'],['analyze students'],['analyze teaching_assignments']]);
   const mondays = days.filter(day => weekdayOf(day) === 1).length;
   const fridays = days.filter(day => weekdayOf(day) === 5).length;
   return { data,expected:{ lessons:mondays + 6*fridays,grades:25,absences:300 } };
@@ -202,9 +200,10 @@ test.describe('F14 director dashboard',() => {
     const first = await call(request,director,'GET',path());
     expect(first.body).toEqual({ ...expected,requests:0 });
     const timings = {};
+    const p95={};
     for (const metric of [undefined,'lessons','grades','absences','requests']) {
       const samples = [];
-      for (let index = 0;index < 7;index++) {
+      for (let index = 0;index < 20;index++) {
         const started = performance.now();
         const result = await call(request,director,'GET',path(metric));
         samples.push(performance.now() - started);
@@ -212,12 +211,16 @@ test.describe('F14 director dashboard',() => {
         if (metric && metric !== 'requests') expect(result.body.length,metric + ' drill-down').toBe(expected[metric]);
       }
       samples.sort((a,b) => a - b);
-      timings[metric ?? 'tiles'] = Math.round(samples[3]);
+      timings[metric ?? 'tiles'] = Math.round((samples[9]+samples[10])/2);
+      p95[metric ?? 'tiles']=Math.round(samples[18]);
     }
-    await info.attach('dashboard-benchmark.json',{ body:JSON.stringify({ pupils:500,slots:600,grades:23975,absences:900,first_call:warmup,median_ms:timings }),contentType:'application/json' });
-    console.log('F14-P1 median ms',JSON.stringify(timings));
-    // The target is 200 ms. The tiles sit right at it (198–224 ms measured), so the hard limit here leaves room for a busy machine.
-    for (const [name,median] of Object.entries(timings)) expect(median,name).toBeLessThan(name === 'tiles' ? 350 : 200);
+    await info.attach('dashboard-benchmark.json',{ body:JSON.stringify({ pupils:500,slots:600,grades:23975,absences:900,first_call:warmup,median_ms:timings,p95_ms:p95 }),contentType:'application/json' });
+    console.log('F14-P1 benchmark ms',JSON.stringify({warmup,median:timings,p95}));
+    for (const [name,firstSample] of Object.entries(warmup)) expect(firstSample.status,name).toBe(200);
+    for (const [name,median] of Object.entries(timings)) {
+      expect(median,name).toBeLessThan(200);
+      expect(p95[name],name).toBeLessThan(400);
+    }
   });
 });
 
@@ -260,7 +263,7 @@ test.describe('F09 change request queue',() => {
     expect(one('select deleted_at from grades where id=$1',[grade]).deleted_at).toBeNull();
   });
 
-  test.fail('F09-E1 [BUG-053] the queue tells the approver which record, class, pupil and teacher a request is about',async ({ request }) => {
+  test('F09-E1 the queue tells the approver which record, class, pupil and teacher a request is about',async ({ request }) => {
     const data = seedTeacher();
     const scope = scopeOf(data);
     const teacher = apiSession(data.teacher);
@@ -386,7 +389,7 @@ test.describe('INS inspection remarks',() => {
 });
 
 test.describe('NAV school office navigation',() => {
-  test.fail('NAV-E1 [BUG-055] „Назад” from the office tiles leads home after an office page was opened',async ({ page,context }) => {
+  test('NAV-E1 „Назад” from the office tiles leads home after an office page was opened',async ({ page,context }) => {
     const data = seedTeacher();
     await authenticator(context,page);
     await staffSignIn(page,setupLink(data.coordinator));

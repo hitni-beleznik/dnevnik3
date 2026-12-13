@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { test,expect,seedTeacher,authenticator,staffSignIn,setupLink,sql,sqlMany,one,scan,expectNoSideScroll,YEAR } from './support/qa.mjs';
 import { apiSession,call,push,applied,today,shiftDate,termOf,guardianSession,parentGet } from './support/m2.mjs';
-import { scopeOf,office,seedRole,seedRegional,openOffice,button } from './support/m3.mjs';
+import { scopeOf,office,seedRole,seedRegional,openOffice,button,upload } from './support/m3.mjs';
 
 const termDates = (classId,term) => one(`select last_school_day::text as last,opens_on::text as opens,closes_on::text as closes from app.term_dates($1,$2)`,[classId,String(term)]);
 const sameSchool = data => ({ school:data.school,coordinator:data.coordinator,director:data.director,colleague:data.colleague,math:data.math,serbian:data.serbian });
@@ -76,24 +76,28 @@ test.describe('CAL school calendar',() => {
     expect(one('select count(*)::int as count from calendar_days where school_id=$1',[data.school]).count).toBe(0);
   });
 
-  test.fail('CAL-E2 [BUG-050] one coordinator cannot move the term closing window by changing the calendar',async ({ request }) => {
+  test('CAL-E2 one coordinator cannot move the term closing window by changing the calendar',async ({ request }) => {
     const data = seedTeacher({ pupils:[['Ђорђе','Џајић']] });
     const scope = scopeOf(data);
-    const desk = office(request,apiSession(data.coordinator),scope);
+    const coordinator=apiSession(data.coordinator);
+    const desk=office(request,coordinator,scope);
     const teacher = apiSession(data.teacher);
     const year = termOf();
     const before = termDates(data.classId,1);
     // The window is open today, as the national calendar says.
     expect(before.opens <= today() && today() <= before.closes).toBe(true);
     // One more "school day" on the last day of the term, entered by the coordinator alone.
-    expect((await desk.post('calendar',{ date:shiftDate(year.term2,-1),kind:'school' })).status).toBe(200);
+    const day=shiftDate(year.term2,-1);
+    expect((await desk.post('calendar',{date:day,kind:'school'})).status).toBe(409);
+    const csv=await upload(request,coordinator,scope,'calendar','date,kind,weekday\n'+day+',school,');
+    expect(csv.body).toMatchObject({committed:false,rows:[{error:'calendar_term_locked'}]});
     const after = termDates(data.classId,1);
     expect.soft(after,'window after the coordinator added a school day at the end of the term').toEqual(before);
     const council = await push(request,teacher,scope,{ type:'council_open',classId:data.classId,term:1,date:today() });
     expect(council.status,'the class council can still open today: ' + council.reason).toBe('applied');
   });
 
-  test.fail('CAL-E3 [BUG-050] calendar changes cannot open the second-term window on the first day of that term',async ({ request }) => {
+  test('CAL-E3 calendar changes cannot open the second-term window on the first day of that term',async ({ request }) => {
     const data = seedTeacher({ pupils:[['Ђорђе','Џајић']] });
     const desk = office(request,apiSession(data.coordinator),scopeOf(data));
     const year = termOf();
@@ -105,9 +109,35 @@ test.describe('CAL school calendar',() => {
     // Today: last day = second day of the term, so the council may sit and close from the first day of the term.
     expect(after.opens > year.term2,'the window opens after the term has started (opens ' + after.opens + ', term starts ' + year.term2 + ')').toBe(true);
     expect(after).toEqual(before);
+    const director=apiSession(data.director);
+    const pending=(await desk.get('calendar/proposals',{},director)).body;
+    expect(pending.some(row=>row.kind==='holiday')).toBe(true);
+    const removal=pending.find(row=>row.day===before.last);
+    expect(removal).toBeDefined();
+    expect((await desk.post('calendar/approve',{id:removal.id},director)).body.error).toBe('calendar_invalid_window');
   });
 
-  test.fail('CAL-E4 [BUG-051] a day that already has recorded lessons is not turned into a day without lessons silently',async ({ request }) => {
+  test('CAL-E3b a different director can approve a viable second-term boundary',async ({ request })=>{
+    const data=seedTeacher();
+    const scope=scopeOf(data);
+    const coordinator=apiSession(data.coordinator);
+    const director=apiSession(data.director);
+    const desk=office(request,coordinator,scope);
+    const before=termDates(data.classId,2);
+    const opening=termOf().term2;
+    const startProposal=await desk.post('calendar',{date:opening,kind:'holiday'});
+    expect(startProposal.body.action).toBe('proposed');
+    expect((await desk.get('calendar')).body.some(row=>row.day===opening&&row.local)).toBe(false);
+    const next=shiftDate(before.last,1);
+    expect((await desk.post('calendar',{date:next,kind:'school'})).body.action).toBe('proposed');
+    const {id}=(await desk.get('calendar/proposals')).body.find(row=>row.day===next);
+    expect((await desk.post('calendar/approve',{id})).status).toBe(403);
+    expect(termDates(data.classId,2)).toEqual(before);
+    expect((await desk.post('calendar/approve',{id},director)).status).toBe(200);
+    expect(termDates(data.classId,2).last).toBe(next);
+  });
+
+  test('CAL-E4 a day that already has recorded lessons is not turned into a day without lessons silently',async ({ request }) => {
     const data = seedTeacher();
     const scope = scopeOf(data);
     const day = shiftDate(today(),-2);
@@ -212,7 +242,7 @@ test.describe('TT timetable editor',() => {
     expect((await desk.post('timetable',{ assignment:data.assignment,weekday:6,period:5,shift:'morning',from:shiftDate(year.starts_on,-1) })).status,'before the year').toBe(409);
   });
 
-  test.fail('TT-E2 [BUG-052] the same room written in the other script is the same room',async ({ request }) => {
+  test('TT-E2 the same room written in the other script is the same room',async ({ request }) => {
     const data = seedTeacher();
     const second = seedTeacher({ place:sameSchool(data) });
     const desk = office(request,apiSession(data.coordinator),scopeOf(data));

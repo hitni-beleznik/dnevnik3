@@ -71,6 +71,7 @@ do $$
 declare definition text;
 begin
   select pg_get_functiondef('app.consume_register_change()'::regprocedure) into definition;
+  if strpos(definition,'if app.current_user() is null or')=0 then raise exception 'Expected migration source was not found'; end if;
   execute replace(definition,'if app.current_user() is null or',
     'if app.current_user() is null or app.is_rollback_step(old.school_id,old.school_year_id,tg_argv[0],old.id) or');
 end $$;

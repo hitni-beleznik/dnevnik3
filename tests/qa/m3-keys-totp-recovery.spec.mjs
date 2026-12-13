@@ -47,10 +47,13 @@ test.describe('KEY security keys from the staff register',() => {
     expect((await issue(data.teacher)).status).toBe(200);
     expect(one('select count(*)::int as open from app.passkey_setups where user_id=$1 and hardware and used_at is null',[data.teacher]).open).toBe(1);
     expect((await call(request,session,'GET','/home')).status,'the teacher stays signed in').toBe(200);
-    expect(mailCount(data.school,'setup'),'one message per issued link').toBe(3);
+    const currentLinks=one(`select count(*)::int as count from app.passkey_setups s
+      join jobs.mail_outbox o on o.dedupe='setup:'||encode(s.token_hash,'hex')
+      where s.hardware and s.used_at is null and o.school_id=$1 and o.kind='setup'`,[data.school]);
+    expect(currentLinks.count,'one message for each current link').toBe(2);
   });
 
-  test.fail('KEY-E1 [BUG-054] no key link for an account that also holds a leadership role',async ({ request }) => {
+  test('KEY-E1 no key link for an account that also holds a leadership role',async ({ request }) => {
     const data = seedTeacher();
     const scope = scopeOf(data);
     giveAddress(data.director);
@@ -59,6 +62,26 @@ test.describe('KEY security keys from the staff register',() => {
     const result = await office(request,apiSession(data.coordinator),scope).post('access',{ user:data.director,action:'hardware' });
     expect(result.status).toBe(403);
     expect(mailCount(data.school,'setup')).toBe(0);
+  });
+
+  test('KEY-E1b key for an administrator requires two directors from the same school',async ({request})=>{
+    const data=seedTeacher();
+    const scope=scopeOf(data);
+    const who=apiSession(data.director);
+    const second=seedRole(data.school,'director');
+    const desk=office(request,who,scope);
+    giveAddress(data.coordinator);
+    const co=office(request,apiSession(data.coordinator),scope);
+    expect((await co.post('access',{user:data.coordinator,action:'print_setup'})).status).toBe(409);
+    const proposal=await desk.post('hardware-requests',{user:data.coordinator});
+    expect(proposal.status).toBe(200);
+    const cmd={request:proposal.body.id};
+    expect((await desk.post('hardware-requests/approve',cmd)).status).toBe(403);
+    expect((await desk.post('hardware-requests/approve',cmd,apiSession(seedTeacher().director))).status).toBe(403);
+    expect(mailCount(data.school,'setup')).toBe(0);
+    expect((await desk.post('hardware-requests/approve',cmd,second)).status).toBe(200);
+    expect((await desk.post('hardware-requests/approve',cmd,second)).status).toBe(200);
+    expect(mailCount(data.school,'setup')).toBe(1);
   });
 
   test('KEY-E2 the key link works once, opens a shared-computer session and leaves the old passkey valid',async ({ page,context,request }) => {

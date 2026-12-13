@@ -62,10 +62,12 @@ do $$
 declare definition text;
 begin
   select pg_get_functiondef('app.deliverable_push()'::regprocedure) into definition;
+  if strpos(definition,'and coalesce(p.push_enabled,true)')=0 then raise exception 'Expected migration source was not found'; end if;
   execute replace(definition,'and coalesce(p.push_enabled,true)',
     'and coalesce(p.push_enabled,true) and coalesce((select c.push_enabled from child_notification_prefs c
       where (c.user_id,c.student_id,c.kind)=(n.user_id,n.student_id,n.kind)),true)');
   select pg_get_functiondef('app.queue_daily_digest()'::regprocedure) into definition;
+  if strpos(definition,'and p.email_mode=''daily''')=0 then raise exception 'Expected migration source was not found'; end if;
   execute replace(definition,'and p.email_mode=''daily''',
     'and p.email_mode=''daily'' and coalesce((select c.digest_enabled from child_notification_prefs c
       where (c.user_id,c.student_id,c.kind)=(n.user_id,n.student_id,n.kind)),true)');
@@ -107,6 +109,7 @@ declare
   definition text;
 begin
   select pg_get_functiondef('app.check_register_row()'::regprocedure) into definition;
+  if strpos(definition,'and g.student_id=new.student_id')=0 then raise exception 'Expected migration source was not found'; end if;
   execute replace(definition,'and g.student_id=new.student_id',
     'and g.student_id=new.student_id and lesson_row.lesson_date between coalesce(g.starts_on,''-infinity'') and coalesce(g.ends_on,''infinity'')');
   for target in select oid from pg_proc where pronamespace='app'::regnamespace and proname in
@@ -114,6 +117,7 @@ begin
   loop
     select pg_get_functiondef(target) into definition;
     if definition like '%class_group_members%' then
+      if strpos(definition,'g.group_id=t.group_id')=0 then raise exception 'Expected migration source was not found'; end if;
       execute replace(definition,'g.group_id=t.group_id',
         'g.group_id=t.group_id and current_date between coalesce(g.starts_on,''-infinity'') and coalesce(g.ends_on,''infinity'')');
     end if;

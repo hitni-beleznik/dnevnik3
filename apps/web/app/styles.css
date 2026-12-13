@@ -236,3 +236,22 @@ body:has(.dialog[open]) { overflow:hidden; }
   .school-calendar :is(td,th) { padding: 0; }
   .school-calendar button { min-height: 44px; }
 }
+
+.import-error { color: var(--color-danger); font-weight: 700; }
+.setup-print a { overflow-wrap: anywhere; }
+@media print {
+  body:has(.setup-print) * { visibility: hidden; }
+  body:has(.setup-print) .setup-print,
+  body:has(.setup-print) .setup-print :is(p,a) { visibility: visible; }
+  .setup-print { position: absolute; inset: 0 auto auto 0; }
+}
+
+.wrapped-select {
+  position: relative; display: grid; align-items: center; min-height: 44px;
+  padding: 8px 2rem 8px 10px; border: 1px solid var(--color-border-input);
+  border-radius: 8px; background: var(--color-bg); color: var(--color-text);
+  overflow-wrap: anywhere; min-width: 0;
+}
+.wrapped-select::after { content: '▾'; position: absolute; inset-inline-end: 10px; pointer-events: none; }
+.wrapped-select select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+.wrapped-select:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }

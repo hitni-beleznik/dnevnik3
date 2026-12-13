@@ -2,7 +2,7 @@
 // pedagogue, regional inspector). API-level cases use sessions made in the database, UI cases
 // sign in with a virtual authenticator, the same way the M1 and M2 specs do.
 import { createHmac,randomUUID } from 'node:crypto';
-import { expect,origin,sql,sqlMany,one,compose,REGION,YEAR,startStaffApi,authenticator,staffSignIn,setupLink } from './qa.mjs';
+import { expect,origin,sql,sqlMany,one,compose,REGION,YEAR,authenticator,staffSignIn,setupLink } from './qa.mjs';
 import { apiSession,call } from './m2.mjs';
 
 export const scopeOf = data => ({ school:data.school,year:YEAR });
@@ -16,21 +16,24 @@ export function office(request,who,scope) {
 }
 
 /** One CSV file through the import route. `confirm:false` is the preview. */
-export const upload = (request,who,scope,kind,csv,confirm = true) =>
-  call(request,who,'POST','/school-office/setup',{ ...scope,kind,csv,confirm });
+export async function upload(request,who,scope,kind,csv,confirm = true) {
+  const submitted=await call(request,who,'POST','/school-office/setup',{ ...scope,kind,csv,confirm });
+  if (submitted.status!==202) return submitted;
+  let result;
+  await expect.poll(async ()=>{
+    const job=await office(request,who,scope).get('setup/result',{id:submitted.body.id});
+    if (job.status!==200) throw new Error('CSV job result returned HTTP '+job.status);
+    result=job.body.result;
+    return result?.status;
+  },{intervals:[150,250,350],timeout:35000}).toBeTruthy();
+  const {status,...body}=result;
+  return {status,body};
+}
 
-/** The same call with a long client timeout and the time it took, for files of real size. */
-export async function timedUpload(request,who,scope,kind,csv,confirm = true,timeout = 120000) {
-  const started = Date.now();
-  try {
-    const response = await request.fetch(origin + '/api/v1/school-office/setup',{ method:'POST',failOnStatusCode:false,timeout,
-      headers:{ cookie:who.cookie,origin,'content-type':'application/json' },data:JSON.stringify({ ...scope,kind,csv,confirm }) });
-    let body;
-    try { body = await response.json(); } catch { body = undefined; }
-    return { status:response.status(),body,ms:Date.now()-started };
-  } catch (error) {
-    return { status:0,error:String(error).slice(0,120),ms:Date.now()-started };
-  }
+export async function timedUpload(request,who,scope,kind,csv,confirm = true) {
+  const started=performance.now();
+  const result=await upload(request,who,scope,kind,csv,confirm);
+  return {...result,ms:Math.round(performance.now()-started)};
 }
 
 /** A staff member with one more role in an existing school, with a live API session. */
@@ -85,16 +88,10 @@ export async function rawPost(request,path,body,who) {
 /** True while the staff API container is running. */
 export const staffApiUp = () => compose('ps','--status','running','--services').split('\n').includes('api-staff');
 
-/** Brings the staff API back after a case that may have stopped it. Safe to call when it is up. */
-export function reviveStaffApi() {
-  compose('up','-d','--no-build','--no-deps','api-staff');
-  startStaffApi();
-}
-
 /** The rollback of one session: the director asks, the audit chain verifies, the coordinator approves. */
 export async function rollbackSession(request,{ director,coordinator,scope },session,reason = 'Потврђено преузимање налога') {
   const desk = office(request,director,scope);
-  const asked = await desk.post('rollback',{ session,reason });
+  const asked = await desk.post('rollback',{ session,reason,reported:true });
   if (asked.status !== 200) return { asked };
   await expect.poll(async () => (await desk.get('audit')).body.status.staff,{ timeout:30000 }).toBe(true);
   const approved = await desk.post('rollback/approve',{ request:asked.body.id },coordinator);

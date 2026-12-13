@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { date,uuid } from '../../packages/domain/write.mjs';
 import { body,query,noInput } from './routes.mjs';
-import { Failure } from './request.mjs';
-import { importCsv,importKinds,saveCalendar,saveMember,saveWorkload } from './m3-import.mjs';
+import { Failure,hash } from './request.mjs';
+import { seal } from '../../packages/domain/deployment.mjs';
+import { importKinds,saveCalendar,saveMember,saveWorkload } from './m3-import.mjs';
 import { dashboard } from './m3-dashboard.mjs';
 
 const label = z.string().trim().min(1).max(80);
@@ -61,7 +62,33 @@ export function schoolRoutes(app,prefix,{ security }) {
       (select entries from codebook_versions where codebook='subjects' order by published_on desc,version desc limit 1) v,
       lateral jsonb_array_elements(case when jsonb_typeof(v.entries)='array' then v.entries else '[]' end) item`),
   }));
-  post('/setup',['coordinator'],{ kind:z.enum(importKinds),csv:z.string().min(1).max(110000),confirm:z.boolean().default(false) },importCsv);
+  app.post(base+'/setup',{...body(withScope({kind:z.enum(importKinds),csv:z.string().min(1).max(110000),
+    confirm:z.boolean().default(false)})),handlerTimeout:5000},(req,reply)=>security.run(req,async (client,keys)=>{
+    const { school,year,...input }=req.body;
+    await schoolScope(client,req.body,['coordinator']);
+    const fingerprint=hash(JSON.stringify(input));
+    const args=[school,year,keys[0],fingerprint];
+    await client.query('select app.lock_import_submission()');
+    const duplicate=await first(client,`select id from app.csv_imports
+      where (school_id,school_year_id,session_id,fingerprint)=($1,$2,$3,$4) and state<>'done'`,args);
+    let id=duplicate?.id;
+    if (!id) {
+      const {pending}=await first(client,`select count(*)::int as pending from app.csv_imports
+        where session_id=$1 and state<>'done'`,[keys[0]]);
+      if (pending>=3) throw new Failure(429,'import_queue_full');
+      ({id}=await first(client,`insert into app.csv_imports(school_id,school_year_id,session_id,fingerprint,envelope)
+        values($1,$2,$3,$4,$5) returning id`,[...args,seal(JSON.stringify({keys,input}))]));
+    }
+    reply.code(202);
+    return {id};
+  },{write:true,budget:2000,isolated:true}));
+  app.get(base+'/setup/result',{...query(withScope({id:uuid})),handlerTimeout:5000},req=>security.run(req,async client=>{
+    const {school,year,id}=req.query;
+    await schoolScope(client,req.query,['coordinator']);
+    const job=await first(client,`select state,result from app.csv_imports where (school_id,school_year_id,id)=($1,$2,$3)`,[school,year,id]);
+    if (!job) throw missing();
+    return job;
+  },{budget:2000,isolated:true}));
 
   get('/staff',[...office,'secretary'],async (client,{school,year,starts_on})=>({
     staff:await rows(client,`select d.id,d.first_name,d.last_name,d.roles::text[] as roles,m.workload from app.school_directory($1) d
@@ -129,14 +156,15 @@ export function schoolRoutes(app,prefix,{ security }) {
     select day,kind,follows_weekday,school_id is not null as local from calendar_days
     where school_year_id=$2 and (school_id is null or school_id=$1)
     order by day,(school_id is not null) desc`,[school,year]));
+  get('/calendar/proposals',office,async (client,{school,year})=>
+    rows(client,'select * from app.pending_calendar_days($1,$2)',[school,year]));
   post('/calendar',['coordinator'],{ date,kind:z.enum(['school','holiday','saturday_as']),weekday:z.number().int().min(1).max(5).optional() },
-    async (client,{school,year},input)=>{
-      await saveCalendar(client,{...input,school,year});
-      return {saved:true};
-    });
-  post('/calendar/remove',['coordinator'],{ date },async (client,{school,year},input)=>{
-    const row = await first(client,'select id from calendar_days where (school_id,school_year_id,day)=($1,$2,$3)',[school,year,input.date]);
-    if (row) await client.query("select app.delete_staff_record('calendar_days',$1,null)",[row.id]);
+    async (client,scope,input)=>({action:await saveCalendar(client,{...scope,...input})}));
+  post('/calendar/remove',['coordinator'],{ date },async (client,scope,input)=>({
+    action:await saveCalendar(client,{...scope,...input}),
+  }));
+  post('/calendar/approve',['director'],{ id:uuid },async (client,{school,year},{id})=>{
+    await client.query('select app.approve_calendar_day($1,$2,$3)',[school,year,id]);
     return {saved:true};
   });
 

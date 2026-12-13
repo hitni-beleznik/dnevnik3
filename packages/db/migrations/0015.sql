@@ -8,6 +8,7 @@ do $$
 declare definition text;
 begin
   select pg_get_functiondef('app.write_audit()'::regprocedure) into definition;
+  if strpos(definition,'''secret_ciphertext'',''token_hash''')=0 then raise exception 'Expected migration source was not found'; end if;
   execute replace(definition,'''secret_ciphertext'',''token_hash''','''secret_ciphertext'',''fallback_hash'',''token_hash''');
 end $$;
 

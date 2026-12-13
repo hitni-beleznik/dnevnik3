@@ -77,8 +77,13 @@ test.describe('LDR lost-device recovery',() => {
   test('LDR-E4 two recovery links in a row: only the newest works',async ({ page,context,request,guard }) => {
     guard.allow(status(401));
     const data = seedTeacher();
+    makeSession(data.teacher,'staff');
     const coordinator = makeSession(data.coordinator,'staff');
-    const [first,second] = await Promise.all([1,2].map(async () => (await (await issue(request,coordinator.cookie,{ user:data.teacher,recover:true })).json()).setup));
+    const [first,second] = await Promise.all([1,2].map(async () => {
+      const response=await issue(request,coordinator.cookie,{user:data.teacher,recover:true});
+      expect(response.status()).toBe(200);
+      return (await response.json()).setup;
+    }));
     expect(state(data.teacher).open_links).toBe(1);
     const live = one(`select encode(token_hash,'hex') as hash from app.passkey_setups where user_id=$1 and used_at is null and expires_at>now()`,[data.teacher]).hash;
     const hashes = Object.fromEntries(sql(`select t as token,encode(sha256(convert_to(t,'UTF8')),'hex') as hash from unnest($1::text[]) t`,[[first,second]]).map(row => [row.hash,row.token]));
@@ -217,7 +222,10 @@ test.describe('LDR lost-device recovery',() => {
   test('LDR-N3 a used or expired recovery link is refused',async ({ page,context,request,browser,guard }) => {
     guard.allow(status(401));
     const data = seedTeacher();
-    const { setup } = await (await issue(request,makeSession(data.coordinator,'staff').cookie,{ user:data.teacher,recover:true })).json();
+    makeSession(data.teacher,'staff');
+    const response=await issue(request,makeSession(data.coordinator,'staff').cookie,{user:data.teacher,recover:true});
+    expect(response.status()).toBe(200);
+    const {setup}=await response.json();
     await authenticator(context,page);
     await staffSignIn(page,setup);
     const thief = await browser.newContext({ baseURL:origin });

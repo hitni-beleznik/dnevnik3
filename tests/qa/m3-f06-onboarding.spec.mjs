@@ -1,11 +1,10 @@
 // F06 — the coordinator sets a fresh school up from CSV files (S15), review round 1 of M3.
-// Cases are numbered as in the QA test plan. A case that reproduces an open bug is
-// declared with test.fail() and carries the bug ID.
+// Cases are numbered as in the QA test plan.
 import { readFileSync } from 'node:fs';
 import { test,expect,seedTeacher,authenticator,staffSignIn,setupLink,sql,one,scan,expectNoSideScroll,mailFor,
   parentOrigin,YEAR } from './support/qa.mjs';
 import { apiSession,call,today,shiftDate,termOf } from './support/m2.mjs';
-import { scopeOf,upload,timedUpload,seedRole,seedRegional,office,openOffice,button,mailCount,staffApiUp,reviveStaffApi } from './support/m3.mjs';
+import { scopeOf,upload,timedUpload,seedRole,seedRegional,office,openOffice,button,mailCount,staffApiUp } from './support/m3.mjs';
 
 const pupilRows = (label,count,from = 0) => 'first,last,class,roll\n' + Array.from({ length:count },(_,index) =>
   'Ученик' + (from + index) + ',Презиме' + (from + index) + ',' + label + ',' + (from + index + 1)).join('\n');
@@ -110,7 +109,7 @@ test.describe('F06 school setup from CSV',() => {
     expect(one('select count(*)::int as count from app.timetable_drafts where school_id=$1',[data.school]).count).toBe(1);
   });
 
-  test.fail('F06-E1 [BUG-040] a class of 30 pupils gets its preview on the screen',async ({ page,context,guard }) => {
+  test('F06-E1 a class of 30 pupils gets its preview on the screen',async ({ page,context,guard }) => {
     test.setTimeout(120000);
     guard.allow(/status of 50[34]/,/5xx: 50[34]/);
     const data = seedTeacher({ pupils:[] });
@@ -122,28 +121,37 @@ test.describe('F06 school setup from CSV',() => {
     await page.getByLabel('Врста података').selectOption({ label:'Ученици' });
     await page.getByLabel('CSV датотека').setInputFiles({ name:'ucenici.csv',mimeType:'text/csv',buffer:Buffer.from(pupilRows('V-91',30)) });
     await button(page,'Прегледај увоз').click();
-    // Today the request takes about 12 s, the screen gives up after 9 s and says the change was not saved.
     await expect(page.getByRole('heading',{ name:'Преглед увоза' })).toBeVisible({ timeout:30000 });
   });
 
-  test.fail('F06-E2 [BUG-040] 130 pupils in one file (the limit is 500) are imported and the staff API stays up',async ({ request },info) => {
-    test.skip(info.project.name === 'mobile','API case that stops the staff API; one run is enough');
-    test.setTimeout(240000);
-    const data = seedTeacher({ pupils:[] });
-    const who = apiSession(data.coordinator);
-    const scope = scopeOf(data);
-    try {
-      expect((await upload(request,who,scope,'classes','label,grade,shift\nV-91,5,A')).status).toBe(200);
-      const result = await timedUpload(request,who,scope,'pupils',pupilRows('V-91',130));
-      await info.attach('import-130.json',{ body:JSON.stringify(result),contentType:'application/json' });
-      // The request outlives the 45 s transaction limit; the database ends the connection and the API process exits.
-      await new Promise(resolve => setTimeout(resolve,50000));
-      expect.soft(staffApiUp(),'the staff API process is still running').toBe(true);
-      expect.soft(result.status,'answer to the import').toBe(200);
-      expect(one('select count(*)::int as count from students where school_id=$1',[data.school]).count).toBe(130);
-    } finally {
-      reviveStaffApi();
+  test('F06-E2 files of 30, 130 and 500 pupils validate and apply within budget',async ({ request },info) => {
+    test.skip(info.project.name==='mobile','API timing run');
+    const data=seedTeacher({pupils:[]});
+    const who=apiSession(data.coordinator);
+    const scope=scopeOf(data);
+    const timings={};
+    for (const size of [30,130,500]) {
+      const room='V-'+size;
+      expect((await upload(request,who,scope,'classes','label,grade,shift\n'+room+',5,A')).status).toBe(200);
+      const csv=pupilRows(room,size);
+      const validate=await timedUpload(request,who,scope,'pupils',csv,false);
+      expect(validate.body).toMatchObject({committed:false,applied:0});
+      expect(validate.body.rows).toHaveLength(size);
+      expect(validate.body.rows.every(row=>row.action==='create')).toBe(true);
+      expect(validate.ms).toBeLessThan(10000);
+      const [apply,interactive]=await Promise.all([
+        timedUpload(request,who,scope,'pupils',csv),
+        call(request,who,'GET','/home'),
+      ]);
+      expect(interactive.status).toBe(200);
+      expect(apply.body).toMatchObject({committed:true,applied:size});
+      expect(apply.ms).toBeLessThan(30000);
+      timings[size]={validation:validate.ms,apply:apply.ms};
     }
+    expect(staffApiUp()).toBe(true);
+    expect(one('select count(*)::int as count from students where school_id=$1',[data.school]).count).toBe(660);
+    console.log('F06-E2 import ms',JSON.stringify(timings));
+    await info.attach('import-timings.json',{body:JSON.stringify(timings),contentType:'application/json'});
   });
 
   test('F06-E2b files of the size that works today: 40 staff, 24 classes, 60 calendar days, 20 pupils',async ({ request },info) => {
@@ -167,13 +175,32 @@ test.describe('F06 school setup from CSV',() => {
     for (const [name,ms] of Object.entries(sizes)) expect(ms,name + ' within the 9 s the screen waits').toBeLessThan(9000);
   });
 
-  test.fail('F06-E3 [BUG-041] two pupils with the same name in one class can both be imported',async ({ request }) => {
+  test('F06-E2c duplicate submissions and job results are scoped to the uploading session',async ({ request })=>{
+    const data=seedTeacher({pupils:[]});
+    const scope=scopeOf(data);
+    const who=apiSession(data.coordinator);
+    const desk=office(request,who,scope);
+    await upload(request,who,scope,'classes','label,grade,shift\nVI-89,6,A');
+    const input={kind:'pupils',csv:pupilRows('VI-89',500)};
+    const [first,second]=await Promise.all([desk.post('setup',input),desk.post('setup',input)]);
+    expect(first.status).toBe(202);
+    expect(second.body.id).toBe(first.body.id);
+    expect((await desk.get('setup/result',{id:first.body.id},apiSession(data.coordinator))).status).toBe(404);
+    expect((await desk.get('setup/result',{id:first.body.id},apiSession(seedTeacher().coordinator))).status).toBe(403);
+    await expect.poll(async ()=>(await desk.get('setup/result',{id:first.body.id})).body.result?.status).toBe(200);
+  });
+
+  test('F06-E3 two pupils with the same name in one class can both be imported',async ({ request }) => {
     const data = seedTeacher({ pupils:[] });
     const who = apiSession(data.coordinator);
     const scope = scopeOf(data);
     await upload(request,who,scope,'classes','label,grade,shift\nV-91,5,A');
-    const result = await upload(request,who,scope,'pupils','first,last,class,roll\nМарко,Јовановић,V-91,7\nМарко,Јовановић,V-91,8');
-    expect(result.body.rows).toEqual([{ line:2,action:'create' },{ line:3,action:'create' }]);
+    const result = await upload(request,who,scope,'pupils','first,last,class,roll,job,birth_date\nМарко,Јовановић,V-91,7,0123456789ABCDEF,\nМарко,Јовановић,V-91,8,,2015-03-04');
+    expect(result.body.rows).toMatchObject([{line:2,action:'create',values:{job:'0123456789ABCDEF'}},
+      {line:3,action:'create',values:{birth_date:'2015-03-04'}}]);
+    const guardian=await upload(request,who,scope,'guardians',
+      'first,last,class,email,birth_date\nМарко,Јовановић,V-91,qa-r@example.invalid,2015-03-04');
+    expect(guardian.body.applied).toBe(1);
   });
 
   test('F06-E3b names that differ only by script or by nj/њ are never merged into one pupil',async ({ request }) => {
@@ -197,7 +224,7 @@ test.describe('F06 school setup from CSV',() => {
     expect(one('select count(*)::int as count from students where school_id=$1',[data.school]).count).toBe(1);
   });
 
-  test.fail('F06-E4 [BUG-042] a file saved in a legacy code page is refused instead of imported as unreadable names',async ({ request }) => {
+  test('F06-E4 already damaged text is refused before it can become a name',async ({ request }) => {
     const data = seedTeacher({ pupils:[] });
     const who = apiSession(data.coordinator);
     const scope = scopeOf(data);
@@ -209,46 +236,51 @@ test.describe('F06 school setup from CSV',() => {
     expect(preview.body.rows[0].error).toBe('invalid_input');
   });
 
-  test('F06-E4b a semicolon file from a spreadsheet is refused as a whole, with the header named as the cause',async ({ request,page,context,guard }) => {
-    guard.allow(/status of 409/);
-    const data = seedTeacher({ pupils:[] });
-    const who = apiSession(data.coordinator);
-    const result = await upload(request,who,scopeOf(data),'pupils','first;last;class;roll\nАна;Анић;V-91;4',false);
-    expect(result.status).toBe(409);
-    expect(result.body.error).toBe('csv_header');
+  test('F06-E4b the preview decodes a semicolon spreadsheet and shows its values in both scripts',async ({ request,page,context }) => {
+    const data=seedTeacher({pupils:[]});
+    await upload(request,apiSession(data.coordinator),scopeOf(data),'classes','label,grade,shift\nV-91,5,A');
     await authenticator(context,page);
     await staffSignIn(page,setupLink(data.coordinator));
     await openOffice(page,'Увоз школских података');
     await page.getByLabel('Врста података').selectOption({ label:'Ученици' });
-    await page.getByLabel('CSV датотека').setInputFiles({ name:'ucenici.csv',mimeType:'text/csv',buffer:Buffer.from('first;last;class;roll\nАна;Анић;V-91;4') });
+    const csv=Buffer.concat([Buffer.from('first;last;class;roll\n','ascii'),
+      Buffer.from([0x80,0xee,0xf0,0x90,0xe5]),Buffer.from(';'),
+      Buffer.from([0x8e,0xe0,0xbc,0xe8,0x9c]),Buffer.from(';V-91;4')]);
+    await page.getByLabel('CSV датотека').setInputFiles({name:'ucenici.csv',mimeType:'text/csv',buffer:csv});
     await button(page,'Прегледај увоз').click();
-    await expect(page.getByRole('status')).toHaveText('Проверите ред са називима колона.');
+    await expect(page.getByText('first · Ђорђе')).toBeVisible();
+    await expect(page.getByText('Кодирање · WINDOWS-1251',{exact:true})).toBeVisible();
+    await button(page,'Latinica').click();
+    await expect(page.getByText('first · Đorđe')).toBeVisible();
   });
 
-  test.fail('F06-E5 [BUG-043] a teacher who already works at another school can be added to this one',async ({ request }) => {
+  test('F06-E5 a teacher who already works at another school can be added to this one',async ({ request }) => {
     const data = seedTeacher({ pupils:[] });
     const other = seedTeacher();
     const who = apiSession(data.coordinator);
     const result = await upload(request,who,scopeOf(data),'staff','first,last,email,workload\nПроба,Проверић,' + other.email + ',50');
     expect(result.body).toMatchObject({ committed:true,rows:[{ line:2 }] });
     expect(result.body.rows[0].error).toBeUndefined();
+    expect(one(`select count(*)::int as schools from memberships m join app.verified_addresses a on a.user_id=m.user_id
+      where a.email=$1 and m.active and m.role='teacher'`,[other.email]).schools).toBe(2);
   });
 
-  test.fail('F06-E6 [BUG-044] the first sign-in link for an imported teacher is not a security incident',async ({ request }) => {
+  test('F06-E6 the first sign-in link for an imported teacher is not a security incident',async ({ request }) => {
     const data = seedTeacher({ pupils:[] });
     const who = apiSession(data.coordinator);
     const scope = scopeOf(data);
     const email = 'qa-nov-' + data.school + '@example.invalid';
     expect((await upload(request,who,scope,'staff','first,last,email,workload\nМила,Нова,' + email + ',100')).body.applied).toBe(1);
-    // The import itself sends nothing; the staff register offers only "hardware key" and "recovery after a lost device".
-    expect(mailCount(data.school,'setup')).toBe(0);
-    const account = one('select user_id from app.verified_addresses where email=$1',[email]).user_id;
-    expect((await office(request,who,scope).post('access',{ user:account,action:'recovery' })).status).toBe(200);
     expect(mailCount(data.school,'setup')).toBe(1);
+    const account=one('select user_id from app.verified_addresses where email=$1',[email]).user_id;
+    const desk=office(request,who,scope);
+    expect((await desk.post('access',{user:account,action:'recovery'})).body.error).toBe('recovery_requires_setup');
+    const link=await desk.post('access',{user:account,action:'print_setup'});
+    expect(link.body.link).toMatch(/#setup=[0-9a-f]{64}$/);
     expect(one('select count(*)::int as count from app.security_incidents where school_id=$1',[data.school]).count).toBe(0);
   });
 
-  test.fail('F06-E7 [BUG-045] a guardian who accepts an imported invitation is not named „Родитељ Демо налог”',async ({ request }) => {
+  test('F06-E7 a guardian who accepts an imported invitation is not named „Родитељ Демо налог”',async ({ request }) => {
     const data = seedTeacher({ pupils:[['Ђорђе','Џајић']] });
     const who = apiSession(data.coordinator);
     const guardian = 'qa-r-' + data.school + '@example.invalid';
@@ -285,16 +317,21 @@ test.describe('F06 school setup from CSV',() => {
     await expect.poll(async () => (await mailFor(request,first)).length,{ timeout:30000 }).toBe(1);
   });
 
-  test.fail('F06-E9 [BUG-046] sending the file again after the 72 hours renews an invitation nobody opened',async ({ request }) => {
+  test('F06-E9 sending the file again after the 72 hours renews an invitation nobody opened',async ({ request }) => {
     const data = seedTeacher({ pupils:[['Ђорђе','Џајић']] });
     const who = apiSession(data.coordinator);
     const scope = scopeOf(data);
-    const csv = 'first,last,class,email\nЂорђе,Џајић,' + data.label + ',qa-r-' + data.school + '@example.invalid';
+    const email='qa-r-'+data.school+'@example.invalid';
+    const csv='first,last,class,email\nЂорђе,Џајић,'+data.label+','+email;
     expect((await upload(request,who,scope,'guardians',csv)).body.applied).toBe(1);
+    await expect.poll(async ()=>(await mailFor(request,email)).length,{timeout:30000}).toBe(1);
     sql("update guardians set invite_expires_at=now()-interval '1 hour' where school_id=$1",[data.school]);
     const again = await upload(request,who,scope,'guardians',csv);
-    expect(again.body.rows[0].action).not.toBe('unchanged');
-    expect(mailCount(data.school,'invite')).toBe(2);
+    expect(again.body.rows[0].action).toBe('renew');
+    await expect.poll(async ()=>(await mailFor(request,email)).length,{timeout:30000}).toBe(2);
+    const links=(await mailFor(request,email)).map(mail=>mail.text.match(/#invite=([a-f0-9]{64})/)?.[1]);
+    expect(links.every(Boolean)).toBe(true);
+    expect(new Set(links).size).toBe(2);
   });
 
   test('F06-E10 a name that looks like a formula is kept as typed and neutralised in the movement export',async ({ page,context,request }) => {
@@ -325,9 +362,9 @@ test.describe('F06 school setup from CSV',() => {
     const send = (csv,kind = 'classes',confirm = false) => upload(request,who,scope,kind,csv,confirm);
     // BOM, CRLF, quoted comma, doubled quote, a line break inside quotes and columns in another order
     const fine = await send('﻿grade,shift,label\r\n5,A,"V-91, ""издвојено"""\r\n6,B,"VI\n-1"\r\n');
-    expect(fine.body.rows).toEqual([{ line:2,action:'create' },{ line:3,action:'create' }]);
+    expect(fine.body.rows).toMatchObject([{ line:2,action:'create' },{ line:3,action:'create' }]);
     for (const [name,csv] of [['header only','label,grade,shift\n'],['empty',' '],['unknown column','label,grade,smena\nV-1,5,A'],
-      ['missing column','label,grade\nV-1,5'],['repeated column','label,label,grade\nV-1,V-1,5'],['semicolons','label;grade;shift\nV-1;5;A']]) {
+      ['missing column','label,grade\nV-1,5'],['repeated column','label,label,grade\nV-1,V-1,5']]) {
       const result = await send(csv);
       expect([result.status,result.body.error],name).toEqual([409,'csv_header']);
     }
@@ -357,7 +394,7 @@ test.describe('F06 school setup from CSV',() => {
     const pupils = 'first,last,class,roll\nАна,Анић,V-91,1\n\nБора,Борић,V-99,2\nВера,Верић,V-91,1\n"Гора\nна",Горић,V-91,3\nДара,Дарић,V-91,4';
     const result = await upload(request,who,scope,'pupils',pupils);
     expect(result.body).toMatchObject({ committed:false,applied:0 });
-    expect(result.body.rows).toEqual([{ line:2,action:'create' },{ line:4,error:'class_unavailable' },{ line:5,error:'record_conflict' },
+    expect(result.body.rows).toMatchObject([{ line:2,action:'create' },{ line:4,error:'class_unavailable' },{ line:5,error:'record_conflict' },
       { line:6,action:'create' },{ line:8,action:'create' }]);
     expect(one('select count(*)::int as count from students where school_id=$1',[data.school]).count).toBe(0);
     await upload(request,who,scope,'pupils','first,last,class,roll\nАна,Анић,V-91,1');

@@ -56,7 +56,6 @@ test.describe('VIS3 visual sweep of the M3 screens',() => {
       await expect(target.getByText('Учитавање…',{ exact:true })).toHaveCount(0);
     };
     const back = target => button(target,'Назад').click();
-    // „Назад” on the office tiles returns to the last office page (BUG-055), so the way home is the logo.
     const home = async target => {
       await target.getByRole('button',{ name:'Дневник3' }).first().click();
       await expect(target.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();

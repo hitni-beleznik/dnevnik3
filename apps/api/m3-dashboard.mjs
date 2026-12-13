@@ -1,33 +1,8 @@
 const queries = {
-  lessons:`
-    with school_days as (
-      select series_day::date as day,
-        coalesce((select d.kind from calendar_days d where d.school_year_id=$2 and d.day=series_day::date
-          and (d.school_id=$1 or d.school_id is null) order by (d.school_id is not null) desc limit 1),'school') as kind,
-        coalesce((select d.follows_weekday from calendar_days d where d.school_year_id=$2 and d.day=series_day::date
-          and (d.school_id=$1 or d.school_id is null) order by (d.school_id is not null) desc limit 1),extract(isodow from series_day)) as weekday
-      from generate_series(greatest($3::date,$5::date-14),least($5::date-1,$4::date),'1 day') as series(series_day)
-    )
-    select c.label,s.name as subject,d.day,t.period_no
-    from timetable_slots t join teaching_assignments a on a.id=t.assignment_id join classes c on c.id=t.class_id
-    join subjects s on s.id=a.subject_id join school_days d on d.weekday=t.weekday and d.kind<>'holiday'
-      and d.day between t.valid_from and coalesce(t.valid_to,$4)
-    where t.school_id=$1 and c.school_year_id=$2 and not exists(
-      select from lessons l where (l.school_year_id,l.school_id,l.assignment_id,l.lesson_date)=($2,$1,a.id,d.day)
-        and l.deleted_at is null and (l.period_no=t.period_no or l.is_block and l.period_no+1=t.period_no)
-        and l.shift is not distinct from t.shift)
-    order by d.day desc,c.label,t.period_no`,
+  lessons:`select * from app.dashboard_missing_lessons($1,$2,$3,$4,$5)`,
   grades:`
-    with superseded as materialized (
-      select distinct n.corrects_grade_id from grades n
-      where not $6::boolean and n.school_id=$1 and n.school_year_id=$2
-        and n.deleted_at is null and n.corrects_grade_id is not null
-    ), tally as materialized (
-      select g.class_id,g.subject_id,g.student_id,count(*)::int as total
-      from grades g left join superseded n on n.corrects_grade_id=g.id
-      where g.school_id=$1 and g.school_year_id=$2 and g.deleted_at is null and n.corrects_grade_id is null
-        and g.graded_on between $3::date and least($4::date,$5::date)
-      group by g.class_id,g.subject_id,g.student_id
+    with tally as materialized (
+      select * from app.dashboard_grade_tally($1,$2,$3,least($4::date,$5::date),$6)
     ), minimum as materialized (
       select a.class_id,a.subject_id,a.group_id,c.label,s.name as subject,
         coalesce(case when sch.level<>'primary' and settings.value ~ '^[1-9][0-9]?$' then settings.value::int end,
@@ -79,11 +54,13 @@ export async function dashboard(client,scope,{metric}) {
     return base;
   };
   if (metric) return (await client.query('select * from ('+queries[metric]+') items limit 1000',values(metric))).rows;
-  const counts = {};
-  for (const [key,statement] of Object.entries(queries)) {
-    const count = key==='grades'?'distinct pupil':'*';
-    const { rows:[{total}] } = await client.query('select count('+count+')::int as total from ('+statement+') items',values(key));
-    counts[key]=total;
-  }
-  return counts;
+  const args=[scope.school,scope.year];
+  const tiles=Object.entries(queries).map(([key,statement])=>{
+    const params=values(key);
+    const offset=args.length-2;
+    const bound=statement.replace(/\$(\d+)/gu,(_,index)=>'$'+(Number(index)>2?Number(index)+offset:index));
+    args.push(...params.slice(2));
+    return `(select count(${key==='grades'?'distinct pupil':'*'})::int from (${bound}) items) as ${key}`;
+  });
+  return (await client.query('select '+tiles.join(','),args)).rows[0];
 }

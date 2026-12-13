@@ -182,9 +182,23 @@ export function m2StaffRoutes(app,prefix,{ security }) {
   });
 
   get('/change-requests',noInput,async client => (await client.query(`
-    select r.id,r.school_id,r.school_year_id,r.grade_id,r.status,r.action,r.reason,
+    select r.id,r.school_id,r.school_year_id,r.grade_id,r.status,r.action,r.reason,r.created_at,
+      coalesce(r.grade_id,r.lesson_id,r.absence_id) as record_id,
+      case when r.grade_id is not null then 'grade' when r.lesson_id is not null then 'lesson' else 'absence' end as record_type,
+      c.label as class_label,subject.name as subject,coalesce(g.graded_on,l.lesson_date) as day,
+      concat_ws(' ',student.first_name,student.last_name) as pupil,
+      concat_ws(' ',u.first_name,u.last_name) as requester,
       r.status in ('pending','forwarded') and r.created_at<=statement_timestamp()-interval '7 days' as can_expire,
       r.requested_by=app.current_user() as own,app.has_role(r.school_id,'coordinator') as coordinator,
       app.has_role(r.school_id,'director') as director
-    from change_requests r where r.status in ('pending','forwarded','approved','rejected','expired','applied') order by r.created_at desc limit 100`)).rows);
+    from change_requests r
+    left join users u on u.id=r.requested_by
+    left join grades g on (g.school_id,g.school_year_id,g.id)=(r.school_id,r.school_year_id,r.grade_id)
+    left join absences ab on (ab.school_id,ab.school_year_id,ab.id)=(r.school_id,r.school_year_id,r.absence_id)
+    left join lessons l on (l.school_id,l.school_year_id,l.id)=(r.school_id,r.school_year_id,coalesce(r.lesson_id,ab.lesson_id))
+    left join teaching_assignments a on (a.school_id,a.id)=(r.school_id,l.assignment_id)
+    left join classes c on (c.school_id,c.id)=(r.school_id,coalesce(g.class_id,l.class_id))
+    left join subjects subject on (subject.school_id,subject.id)=(r.school_id,coalesce(g.subject_id,a.subject_id))
+    left join students student on (student.school_id,student.id)=(r.school_id,coalesce(g.student_id,ab.student_id))
+    where r.status in ('pending','forwarded','approved','rejected','expired','applied') order by r.created_at desc limit 100`)).rows);
 }

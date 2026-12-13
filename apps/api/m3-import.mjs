@@ -5,20 +5,22 @@ import { translate } from '../../packages/domain/serbian.mjs';
 import { Failure,hash,randomToken } from './request.mjs';
 import { seal } from '../../packages/domain/deployment.mjs';
 
-const label = z.string().trim().min(1).max(80);
+const label = z.string().trim().min(1).max(80).refine(value=>!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\ufffd]/u.test(value));
 const email = z.email().max(200).transform(value=>value.toLowerCase());
 const grade = z.coerce.number().int().min(1).max(8);
 const shift = z.enum(['A','B']).transform(value=>value==='A'?'morning':'afternoon');
 const optional = schema => z.preprocess(value=>value || undefined,schema.optional());
+const identity={ job:optional(label),birth_date:optional(date) };
+const optionalHeaders = { pupils:Object.keys(identity),guardians:[...Object.keys(identity),'guardian_first','guardian_last'],members:Object.keys(identity) };
 export const importKinds = ['classes','subjects','staff','pupils','guardians','groups','members','assignments','timetable','calendar'];
 const formats = {
   classes:{ label,grade,shift },
   subjects:{ code:label },
   staff:{ first:label,last:label,email,workload:z.coerce.number().min(0).max(100) },
-  pupils:{ first:label,last:label,class:label,roll:z.coerce.number().int().min(1).max(999) },
-  guardians:{ first:label,last:label,class:label,email },
+  pupils:{ first:label,last:label,class:label,roll:z.coerce.number().int().min(1).max(999),...identity },
+  guardians:{ first:label,last:label,class:label,email,...identity,guardian_first:optional(label),guardian_last:optional(label) },
   groups:{ class:label,name:label },
-  members:{ class:label,group:label,first:label,last:label,from:date,to:optional(date) },
+  members:{ class:label,group:label,first:label,last:label,from:date,to:optional(date),...identity },
   assignments:{ class:label,subject:label,teacher:email,group:optional(label) },
   timetable:{ class:label,subject:label,teacher:email,group:optional(label),weekday:z.coerce.number().int().min(1).max(6),
     period:z.coerce.number().int().min(0).max(12),shift,room:optional(label),from:date,to:optional(date) },
@@ -36,6 +38,7 @@ function unique(rows,code) {
 
 function csvRecords(csv) {
   const records = [];
+  const delimiter=csv.split(/\r?\n/u,1)[0].includes(';')?';':',';
   let row = [], field = '', mode = 'plain', line = 1, start = 1;
   for (const char of csv.replace(/^\uFEFF/u,'').replace(/\r\n?/gu,'\n')+'\n') {
     if (mode==='quoted' && char!=='"') field+=char;
@@ -44,7 +47,7 @@ function csvRecords(csv) {
       else if (mode==='quoted') mode='closed';
       else if (!field) mode='quoted';
       else bad('csv_format');
-    } else if (char===',' || char==='\n') {
+    } else if (char===delimiter || char==='\n') {
       row.push(field);
       field=''; mode='plain';
       if (char==='\n') {
@@ -60,35 +63,106 @@ function csvRecords(csv) {
   return records;
 }
 
-async function classId(client,school,year,label) {
-  const { rows } = await client.query('select id,label from classes where school_id=$1 and school_year_id=$2',[school,year]);
-  return unique(rows.filter(row=>normalized(row.label)===normalized(label)),'class_unavailable').id;
+function classId(rooms,label) {
+  return unique(rooms.filter(row=>normalized(row.label)===normalized(label)),'class_unavailable').id;
 }
-async function groupId(client,school,room,name) {
+function groupId(groups,room,name) {
   if (!name) return null;
-  const { rows } = await client.query('select id,name from class_groups where school_id=$1 and class_id=$2',[school,room]);
-  return unique(rows.filter(row=>normalized(row.name)===normalized(name)),'group_unavailable').id;
+  return unique(groups.filter(row=>row.class_id===room && normalized(row.name)===normalized(name)),'group_unavailable').id;
 }
-async function pupilMatches(client,school,room,input) {
-  const { rows } = await client.query(`
-    select distinct s.id,s.first_name,s.last_name from students s join enrollments e on e.student_id=s.id
-    where e.school_id=$1 and e.class_id=$2 and e.status='active'`,[school,room]);
-  return rows.filter(row=>normalized(row.first_name)===normalized(input.first) && normalized(row.last_name)===normalized(input.last));
+function pupilMatches(rows,input) {
+  if (input.job) return rows.filter(row=>row.job===input.job);
+  const nameMatches=rows.filter(row=>normalized(row.first_name)===normalized(input.first) &&
+    normalized(row.last_name)===normalized(input.last));
+  if (input.birth_date) return nameMatches.filter(row=>!row.job && row.birth_date===input.birth_date);
+  return nameMatches;
 }
-async function assignmentParts(client,school,room,input) {
-  const { rows:subjects } = await client.query('select id,name,short_name from subjects where school_id=$1',[school]);
-  const subject = unique(subjects.filter(row=>[row.name,row.short_name].some(name=>normalized(name)===normalized(input.subject))),'subject_unavailable');
-  const teacher = await first(client,`select id from app.school_directory($1) where email=$2 and roles && '{teacher,class_teacher}'::member_role[]`,
-    [school,input.teacher]);
+async function loadPupils(client,scope) {
+  const {rows}=await client.query('select * from app.import_pupil_identity($1,$2)',[scope.school,scope.year]);
+  return Map.groupBy(rows,row=>row.class_id);
+}
+async function applyPupils(client,scope,records,{rooms}) {
+  const byClass=await loadPupils(client,scope);
+  const added=[];
+  for (const {input,row} of records) {
+    try {
+      const room=classId(rooms,input.class);
+      if (!byClass.has(room)) byClass.set(room,[]);
+      const pupils=byClass.get(room);
+      const matches=pupilMatches(pupils,input);
+      if (matches.length) {
+        const pupil=unique(matches,'student_unavailable');
+        if (pupil.roll_no!==input.roll || normalized(pupil.first_name)!==normalized(input.first) ||
+            normalized(pupil.last_name)!==normalized(input.last)) bad('record_conflict');
+        row.action='unchanged';
+        continue;
+      }
+      if (pupils.some(pupil=>pupil.roll_no===input.roll)) bad('record_conflict');
+      if (input.job && [...byClass.values()].some(list=>list.some(pupil=>pupil.job===input.job))) bad('record_conflict');
+      const pupil={id:randomUUID(),class_id:room,roll_no:input.roll,first_name:input.first,last_name:input.last,
+        job:input.job,birth_date:input.birth_date};
+      pupils.push(pupil);
+      added.push({pupil,row});
+      row.action='create';
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error;
+      row.error=error.publicCode;
+    }
+  }
+  if (!added.length || records.some(({row})=>row.error)) return;
+  const data=JSON.stringify(added.map(({pupil})=>pupil));
+  await client.query('savepoint csv_pupils');
+  try {
+    await client.query(`insert into students(id,school_id,first_name,last_name)
+      select r.id,$1,r.first_name,r.last_name from jsonb_to_recordset($2) r(id uuid,first_name text,last_name text)`,
+    [scope.school,data]);
+    await client.query(`insert into enrollments(school_id,class_id,student_id,enrolled_on,roll_no)
+      select $1,r.class_id,r.id,$3,r.roll_no from jsonb_to_recordset($2) r(id uuid,class_id uuid,roll_no int)`,
+    [scope.school,data,scope.starts_on]);
+    await client.query(`insert into student_private(school_id,student_id,birth_date)
+      select $1,r.id,r.birth_date from jsonb_to_recordset($2) r(id uuid,birth_date date) where r.birth_date is not null`,
+    [scope.school,data]);
+    await client.query('select app.import_pupil_identifiers($1,$2)',[scope.school,data]);
+  } catch (error) {
+    await client.query('rollback to csv_pupils');
+    const code=rowError(error);
+    for (const {row} of added) { delete row.action; row.error=code; }
+  }
+  await client.query('release savepoint csv_pupils');
+}
+function assignmentParts({subjects,staff,groups},room,input) {
+  const subject=unique(subjects.filter(row=>[row.name,row.short_name].some(name=>normalized(name)===normalized(input.subject))),
+    'subject_unavailable');
+  const teacher=staff.find(row=>row.email===input.teacher && row.teaches);
   if (!teacher) bad('teacher_unavailable');
-  return [school,room,subject.id,teacher.id,await groupId(client,school,room,input.group)];
+  return [room,subject.id,teacher.id,groupId(groups,room,input.group)];
+}
+
+async function loadReferences(client,{school,year},kind) {
+  const references={};
+  if (Object.hasOwn(formats[kind],'class') || kind==='classes') {
+    references.rooms=(await client.query('select id,label,grade_level,shift from classes where school_id=$1 and school_year_id=$2',
+      [school,year])).rows;
+  }
+  if (Object.hasOwn(formats[kind],'group') || kind==='groups') {
+    references.groups=(await client.query('select id,class_id,name from class_groups where school_id=$1',[school])).rows;
+  }
+  if (['subjects','assignments','timetable'].includes(kind)) {
+    references.subjects=(await client.query('select id,name,short_name from subjects where school_id=$1',[school])).rows;
+  }
+  if (['staff','assignments','timetable'].includes(kind)) {
+    references.staff=(await client.query(`select *,roles && '{teacher,class_teacher}'::member_role[] as teaches
+      from app.school_directory($1)`,[school])).rows;
+  }
+  if (['assignments','timetable'].includes(kind)) {
+    references.assignments=(await client.query(`select a.id,a.class_id,a.subject_id,a.teacher_id,a.group_id
+      from teaching_assignments a join classes c on c.id=a.class_id where a.school_id=$1 and c.school_year_id=$2`,[school,year])).rows;
+  }
+  return references;
 }
 export async function saveCalendar(client,{ school,year,date,kind,weekday }) {
-  return client.query(`insert into calendar_days(school_id,school_year_id,day,kind,follows_weekday)
-    values($1,$2,$3,$4,$5) on conflict(school_year_id,school_id,day) do update
-    set kind=excluded.kind,follows_weekday=excluded.follows_weekday
-    where (calendar_days.kind,calendar_days.follows_weekday) is distinct from (excluded.kind,excluded.follows_weekday)`,
-  [school,year,date,kind,weekday]);
+  return (await first(client,'select app.submit_calendar_day($1,$2,$3,$4,$5) as action',
+    [school,year,date,kind,weekday])).action;
 }
 export async function saveMember(client,{school,group,student,from,to}) {
   return client.query(`insert into class_group_members(school_id,group_id,student_id,starts_on,ends_on)
@@ -104,127 +178,185 @@ export async function saveWorkload(client,{school,user,workload,starts}) {
     where (staff_members.roles,staff_members.workload) is distinct from (excluded.roles,excluded.workload)`,[school,user,workload,starts]);
 }
 
-async function applyRow(client,scope,kind,input) {
-  const { school,year,starts_on } = scope;
-  const room = input.class && await classId(client,school,year,input.class);
+const batchStatements={
+  classes:`insert into classes(school_id,school_year_id,label,grade_level,shift)
+    select $1,$2,r.label,r.grade,r.shift from jsonb_to_recordset($3) r(label text,grade smallint,shift shift_kind)`,
+  subjects:`insert into subjects(school_id,name,short_name,graded_numerically)
+    select $1,r.name,r.short,r.numeric from jsonb_to_recordset($2) r(name text,short text,numeric boolean)`,
+  groups:`insert into class_groups(school_id,class_id,name)
+    select $1,r.class_id,r.name from jsonb_to_recordset($2) r(class_id uuid,name text)`,
+  assignments:`insert into teaching_assignments(school_id,class_id,subject_id,teacher_id,group_id)
+    select $1,r.class_id,r.subject_id,r.teacher_id,r.group_id
+    from jsonb_to_recordset($2) r(class_id uuid,subject_id uuid,teacher_id uuid,group_id uuid)`,
+};
+
+function batchRecord(kind,input,refs) {
   switch (kind) {
     case 'classes': {
-      const { rows } = await client.query('select label,grade_level,shift from classes where school_id=$1 and school_year_id=$2',[school,year]);
-      const matches = rows.filter(row=>normalized(row.label)===normalized(input.label));
+      const matches=refs.rooms.filter(row=>normalized(row.label)===normalized(input.label));
       if (matches.length) {
         const existing=unique(matches,'class_unavailable');
         if (existing.grade_level!==input.grade || existing.shift!==input.shift) bad('record_conflict');
-        return 'unchanged';
+        return;
       }
-      await client.query('insert into classes(school_id,school_year_id,label,grade_level,shift) values($1,$2,$3,$4,$5)',
-        [school,year,input.label,input.grade,input.shift]);
-      break;
+      refs.rooms.push({label:input.label,grade_level:input.grade,shift:input.shift});
+      return input;
     }
     case 'subjects': {
-      const item = await first(client,`select entry from codebook_versions c,
-        lateral jsonb_array_elements(case when jsonb_typeof(c.entries)='array' then c.entries else '[]' end) entry
-        where c.codebook='subjects' and entry->>'code'=$1 order by c.published_on desc,c.version desc limit 1`,[input.code]);
+      const item=refs.codebook.get(input.code);
       if (!item) bad('codebook_code');
-      const result = await client.query(`insert into subjects(school_id,name,short_name,graded_numerically)
-        values($1,$2,$3,$4) on conflict(school_id,name) do nothing`,[school,item.entry.name,item.entry.short,item.entry.numeric]);
-      return result.rowCount?'create':'unchanged';
+      if (refs.subjects.some(row=>row.name===item.name)) return;
+      refs.subjects.push(item);
+      return item;
     }
+    case 'groups': {
+      const room=classId(refs.rooms,input.class);
+      if (refs.groups.some(row=>row.class_id===room && normalized(row.name)===normalized(input.name))) return;
+      const item={class_id:room,name:input.name};
+      refs.groups.push(item);
+      return item;
+    }
+    case 'assignments': {
+      const [class_id,subject_id,teacher_id,group_id]=assignmentParts(refs,classId(refs.rooms,input.class),input);
+      if (refs.assignments.some(row=>row.class_id===class_id && row.subject_id===subject_id &&
+        row.teacher_id===teacher_id && row.group_id===group_id)) return;
+      const item={class_id,subject_id,teacher_id,group_id};
+      refs.assignments.push(item);
+      return item;
+    }
+  }
+}
+
+async function applyBatch(client,{school,year},kind,records,refs) {
+  if (kind==='subjects') {
+    const {rows:[row]}=await client.query(`select entries from codebook_versions where codebook='subjects'
+      order by published_on desc,version desc limit 1`);
+    refs.codebook=new Map((Array.isArray(row?.entries)?row.entries:[]).map(entry=>[entry.code,entry]));
+  }
+  const pending=[];
+  for (const {row,input} of records) {
+    try {
+      const item=batchRecord(kind,input,refs);
+      row.action=item?'create':'unchanged';
+      if (item) pending.push({item,row});
+    } catch (error) {
+      row.error=rowError(error);
+    }
+  }
+  if (!pending.length || records.some(({row})=>row.error)) return;
+  await client.query('savepoint csv_insert');
+  const insert=items=>client.query(batchStatements[kind],
+    [school,...(kind==='classes'?[year]:[]),JSON.stringify(items)]);
+  try {
+    await insert(pending.map(({item})=>item));
+  } catch (error) {
+    await client.query('rollback to csv_insert');
+    rowError(error);
+    // Attribute a concurrent constraint failure to its input line.
+    for (const {item,row} of pending) {
+      await client.query('savepoint csv_row');
+      try { await insert([item]); } catch (rowFailure) {
+        await client.query('rollback to csv_row');
+        delete row.action;
+        row.error=rowError(rowFailure);
+      }
+      await client.query('release savepoint csv_row');
+    }
+  }
+  await client.query('release savepoint csv_insert');
+}
+
+async function applyRow(client,scope,kind,input,refs) {
+  const { school,year,starts_on } = scope;
+  const room = input.class && classId(refs.rooms,input.class);
+  switch (kind) {
     case 'staff': {
-      const existing = await first(client,'select * from app.school_directory($1) where email=$2',[school,input.email]);
+      const existing = refs.staff.find(row=>row.email===input.email);
       if (existing && (normalized(existing.first_name)!==normalized(input.first) ||
           normalized(existing.last_name)!==normalized(input.last))) bad('record_conflict');
       const user = existing?.id ?? (await first(client,'select app.create_school_teacher($1,$2,$3,$4) as id',
         [school,input.first,input.last,input.email])).id;
+      if (!existing) {
+        const setup=randomToken();
+        await client.query('select app.first_staff_setup($1,$2,$3,$4,false)',[school,user,hash(setup),seal(setup)]);
+      }
       const result=await saveWorkload(client,{school,user,workload:input.workload,starts:starts_on});
+      if (!existing) refs.staff.push({id:user,email:input.email,first_name:input.first,last_name:input.last});
       return result.rowCount?(existing?'update':'create'):'unchanged';
     }
-    case 'pupils': {
-      const matches = await pupilMatches(client,school,room,input);
-      if (matches.length) {
-        const pupil = unique(matches,'student_unavailable');
-        const enrollment = await first(client,`select roll_no from enrollments where school_id=$1 and class_id=$2 and student_id=$3 and status='active'`,
-          [school,room,pupil.id]);
-        if (enrollment.roll_no!==input.roll) bad('record_conflict');
-        return 'unchanged';
-      }
-      if (await first(client,"select id from enrollments where school_id=$1 and class_id=$2 and roll_no=$3 and status='active'",
-        [school,room,input.roll])) bad('record_conflict');
-      // Generate the ID here. A new pupil has no readable enrollment until the next insert.
-      const id = randomUUID();
-      await client.query('insert into students(id,school_id,first_name,last_name) values($1,$2,$3,$4)',[id,school,input.first,input.last]);
-      await client.query('insert into enrollments(school_id,class_id,student_id,enrolled_on,roll_no) values($1,$2,$3,$4,$5)',
-        [school,room,id,starts_on,input.roll]);
-      break;
-    }
     case 'guardians': {
-      const pupil = unique(await pupilMatches(client,school,room,input),'student_unavailable');
-      if (await first(client,'select id from guardians where school_id=$1 and student_id=$2 and invite_email=$3',[school,pupil.id,input.email]))
-        return 'unchanged';
+      const pupil = unique(pupilMatches(refs.pupils.get(room) ?? [],input),'student_unavailable');
+      const existing=await first(client,`select accepted_at is not null or user_id is not null or not access_enabled or
+        invite_expires_at>statement_timestamp() as unchanged from guardians
+        where school_id=$1 and student_id=$2 and invite_email=$3`,[school,pupil.id,input.email]);
+      if (existing?.unchanged) return 'unchanged';
       const invite = randomToken(), digest = hash(invite);
       const { id } = await first(client,"select app.issue_guardian_invite($1,$2,$3,'parent',$4) as id",[school,pupil.id,input.email,digest]);
-      await client.query('select app.mark_imported_guardian($1,$2,$3)',[school,id,digest]);
+      await client.query('select app.set_imported_guardian_name($1,$2,$3,$4,$5)',[school,id,digest,input.guardian_first,input.guardian_last]);
       await client.query('select app.queue_guardian_email($1,$2,$3)',[id,digest,seal(invite)]);
-      break;
-    }
-    case 'groups': {
-      const { rows } = await client.query('select name from class_groups where school_id=$1 and class_id=$2',[school,room]);
-      if (rows.some(row=>normalized(row.name)===normalized(input.name))) return 'unchanged';
-      await client.query('insert into class_groups(school_id,class_id,name) values($1,$2,$3)',[school,room,input.name]);
-      break;
+      return existing?'renew':'create';
     }
     case 'members': {
-      const group = await groupId(client,school,room,input.group);
-      const pupil = unique(await pupilMatches(client,school,room,input),'student_unavailable');
+      const group = groupId(refs.groups,room,input.group);
+      const pupil = unique(pupilMatches(refs.pupils.get(room) ?? [],input),'student_unavailable');
       return (await saveMember(client,{school,group,student:pupil.id,from:input.from,to:input.to})).rowCount?'update':'unchanged';
     }
-    case 'assignments':
     case 'timetable': {
-      const args = await assignmentParts(client,school,room,input);
-      const matches = (await client.query(`
-        select id from teaching_assignments where (school_id,class_id,subject_id,teacher_id)=($1,$2,$3,$4)
-          and group_id is not distinct from $5`,args)).rows;
-      if (kind==='timetable') {
-        const assignment = unique(matches,'assignment_unavailable');
-        return (await client.query('select app.save_timetable_slot($1,$2,null,$3,$4,$5,$6,$7,$8,$9) as changed',
-          [school,year,assignment.id,input.weekday,input.period,input.shift,input.room,input.from,input.to])).rows[0].changed?'create':'unchanged';
-      }
-      if (matches.length) return 'unchanged';
-      await client.query('insert into teaching_assignments(school_id,class_id,subject_id,teacher_id,group_id) values($1,$2,$3,$4,$5)',args);
-      break;
+      const [classId,subject,teacher,group]=assignmentParts(refs,room,input);
+      const assignment=unique(refs.assignments.filter(row=>row.class_id===classId && row.subject_id===subject &&
+        row.teacher_id===teacher && row.group_id===group),'assignment_unavailable');
+      return (await first(client,'select app.save_timetable_slot($1,$2,null,$3,$4,$5,$6,$7,$8,$9) as changed',
+        [school,year,assignment.id,input.weekday,input.period,input.shift,input.room,input.from,input.to])).changed?'create':'unchanged';
     }
     case 'calendar':
-      return (await saveCalendar(client,{ school,year,...input })).rowCount?'update':'unchanged';
+      return saveCalendar(client,{ school,year,...input });
   }
-  return 'create';
+}
+
+function rowError(error) {
+  if (!(error instanceof Failure) && !['23503','23505','23514','23P01','42501'].includes(error.code)) throw error;
+  if (error.code==='23514' && error.message.startsWith('calendar_')) return error.message;
+  return error.publicCode ?? (error.code==='23P01'?'timetable_conflict':'register_rule');
 }
 
 export async function importCsv(client,scope,{ kind,csv,confirm }) {
-  await client.query('select app.lock_school_setup($1)',[scope.school]);
   const format = formats[kind];
   const schema = z.strictObject(format);
   const [header,...records] = csvRecords(csv);
-  const fields = Object.keys(format);
-  if (!header || !records.length || header.cells.length!==fields.length ||
-      new Set(header.cells).size!==fields.length || !header.cells.every(cell=>Object.hasOwn(format,cell))) bad('csv_header');
-  const rows = [];
+  const required = Object.keys(format).filter(key=>!optionalHeaders[kind]?.includes(key));
+  if (!header || !records.length || new Set(header.cells).size!==header.cells.length ||
+      !header.cells.every(cell=>Object.hasOwn(format,cell)) || !required.every(key=>header.cells.includes(key))) bad('csv_header');
+  const prepared=records.map(record=>{
+    const values=Object.fromEntries(header.cells.map((key,index)=>[key,(record.cells[index] ?? '').replaceAll('\0','\uFFFD')]));
+    const parsed=schema.safeParse(values);
+    const row={line:record.line,values};
+    if (!parsed.success || record.cells.length!==header.cells.length) {
+      row.error='invalid_input';
+      if (!parsed.success) row.fields=parsed.error.issues.map(issue=>issue.path[0]).filter(Boolean);
+    }
+    return {row,input:parsed.data};
+  });
+  const rows=prepared.map(({row})=>row);
+  const valid=prepared.filter(({row})=>!row.error);
+  await client.query('select app.lock_school_setup($1)',[scope.school]);
   await client.query('savepoint csv_batch');
-  for (const record of records) {
-    const parsed = schema.safeParse(Object.fromEntries(header.cells.map((key,index)=>[key,record.cells[index]])));
-    if (!parsed.success || record.cells.length!==fields.length) {
-      rows.push({ line:record.line,error:'invalid_input' });
-      continue;
+  const references=await loadReferences(client,scope,kind);
+  if (kind==='pupils') await applyPupils(client,scope,valid,references);
+  else if (Object.hasOwn(batchStatements,kind)) await applyBatch(client,scope,kind,valid,references);
+  else {
+    if (['members','guardians'].includes(kind)) references.pupils=await loadPupils(client,scope);
+    for (const {row,input} of valid) {
+      await client.query('savepoint csv_row');
+      try {
+        row.action=await applyRow(client,scope,kind,input,references);
+      } catch (error) {
+        await client.query('rollback to csv_row');
+        row.error=rowError(error);
+      }
+      await client.query('release savepoint csv_row');
     }
-    await client.query('savepoint csv_row');
-    try {
-      rows.push({ line:record.line,action:await applyRow(client,scope,kind,parsed.data) });
-    } catch (error) {
-      await client.query('rollback to csv_row');
-      if (!(error instanceof Failure) && !['23503','23505','23514','23P01','42501'].includes(error.code)) throw error;
-      rows.push({ line:record.line,error:error.publicCode ?? (error.code==='23P01'?'timetable_conflict':'register_rule') });
-    }
-    await client.query('release savepoint csv_row');
   }
-  const committed = confirm && !rows.some(row=>row.error);
+  const committed=confirm && !rows.some(row=>row.error);
   if (!committed) await client.query('rollback to csv_batch');
   return { rows,committed,applied:committed?rows.filter(row=>row.action!=='unchanged').length:0 };
 }

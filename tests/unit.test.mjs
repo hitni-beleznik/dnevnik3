@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { decodeCsv } from '../packages/domain/csv-encoding.mjs';
 import { translate } from '../packages/domain/serbian.mjs';
 import { payload } from '../packages/domain/write.mjs';
 import { signatureMessage, rawToDer, base64url } from '../packages/sync/signature.mjs';
@@ -72,4 +73,15 @@ test('API registration fails when an input schema is missing', async () => {
   assert.throws(()=>app.post('/missing',()=>({ ok:true })),/Missing input schema/);
   assert.throws(()=>app.get('/:id',noInput,()=>({ ok:true })),/Missing input schema/);
   await app.close();
+});
+
+test('decodes Serbian CSV exports in UTF-8, Windows-1250, Windows-1251 and CP852', () => {
+  const cases = [
+    ['utf-8',Buffer.from('Ђорђе'),'Ђорђе'],
+    ['utf-8',Buffer.from('\ufeffЂорђе'),'Ђорђе'],
+    ['windows-1250',Buffer.from([0xd0,0x6f,0x72,0xf0,0x65]),'Đorđe'],
+    ['windows-1251',Buffer.from([0x80,0xee,0xf0,0x90,0xe5]),'Ђорђе'],
+    ['cp852',Buffer.from([0xd1,0x6f,0x72,0xd0,0x65]),'Đorđe'],
+  ];
+  for (const [encoding,bytes,csv] of cases) assert.deepEqual(decodeCsv(bytes),{csv,encoding});
 });

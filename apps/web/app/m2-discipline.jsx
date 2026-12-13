@@ -105,6 +105,8 @@ export function ChangeRequests({ t,revision,write,onBack }) {
       <ul className="m2-list">{resource.data?.map(row=><li key={row.id}>
         <div className="split"><strong>{t(row.action==='delete'?'Захтев за брисање':'Захтев за исправку')}</strong>
           <span className="badge accent">{t(status[row.status])}</span></div>
+        <p>{[row.class_label,row.pupil,row.subject,row.day&&displayDate(row.day)].filter(Boolean).map(t).join(' · ')}</p>
+        <p>{t(row.requester)} · {displayDate(row.created_at.slice(0,10))}</p>
         <p>{t(row.reason)}</p>
         {row.own && row.status==='approved' && <p>{t('Отворите оцену у именику да бисте применили одобрење.')}</p>}
         <div className="actions">{(row.own||row.can_expire?[]:row.status==='pending' && row.coordinator?['forwarded']:

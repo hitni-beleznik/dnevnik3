@@ -20,7 +20,7 @@ const prefix = plane === 'staff' ? '/api/v1' : '/papi/v1';
 const db = {
   auth:pool(process.env.AUTH_DB),
   main:pool(plane === 'staff' ? process.env.STAFF_DB : process.env.PARENT_DB),
-  ...(plane === 'staff' ? { sync:pool(process.env.SYNC_DB) } : { standby:pool(process.env.STANDBY_DB),authStandby:pool(process.env.AUTH_STANDBY_DB,3) }),
+  ...(plane === 'staff' ? { sync:pool(process.env.SYNC_DB),importRequests:pool(process.env.STAFF_DB,2) } : { standby:pool(process.env.STANDBY_DB),authStandby:pool(process.env.AUTH_STANDBY_DB,3) }),
 };
 const redis = createClient({ url:process.env.REDIS_URL, disableOfflineQueue:true });
 redis.on('error', () => console.error('rate_service_connection_error'));
@@ -55,6 +55,8 @@ app.setErrorHandler((error,request,reply) => {
     return reply.code(401).send({ error:'session_or_invite_invalid' });
   }
   if (error.code === '42501') return reply.code(403).send({ error:'permission_denied' });
+  if (error.code==='23514' && /^(calendar|rollback|recovery|timetable)_[a-z_]+$/.test(error.message))
+    return reply.code(409).send({error:error.message});
   if (['23505','23503','23514','23P01'].includes(error.code)) return reply.code(409).send({ error:'register_rule' });
   if ([400,413,415].includes(error.statusCode)) return reply.code(error.statusCode).send({ error:'invalid_input' });
   console.error(JSON.stringify({ event:'request_failed',plane,code:error.code ?? 'unknown',route:request.routeOptions?.url }));

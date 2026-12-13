@@ -434,7 +434,9 @@ test.describe('S40 homework',() => {
     expect(member.body.work.map(row => row.note)).toEqual(['Домаћи за групу А.']);
     expect((await parentGet(http,guardianSession(outside),'/children/' + outside + '/schoolwork')).body.work).toEqual([]);
     expect((await parentGet(http,guardianSession(other.students[0].id),'/children/' + other.students[0].id + '/schoolwork')).body.work).toEqual([]);
-    expect((await call(http,guardianSession(inside),'GET','/children/' + outside + '/schoolwork')).status).toBe(404);
+    const denied=await parentGet(http,guardianSession(inside),'/children/' + outside + '/schoolwork',
+      result=>result.body?.error!=='standby_not_current');
+    expect(denied.status).toBe(404);
   });
 
   test('S40-E12 the deadline cannot be before the day the homework is given',async ({ request:http }) => {

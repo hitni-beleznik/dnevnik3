@@ -17,6 +17,10 @@ sql -f /project/packages/db/migrations/0013.sql
 sql -f /project/packages/db/migrations/0014.sql
 sql -f /project/packages/db/migrations/0015.sql
 sql -f /project/packages/db/migrations/0016.sql
+sql -f /project/packages/db/migrations/0017.sql
+sql -f /project/packages/db/migrations/0018.sql
+sql -f /project/packages/db/migrations/0019.sql
+sql -f /project/packages/db/migrations/0020.sql
 sql -f /project/seed/demo.sql
 sql <<'SQL'
 alter role api_staff password 'demo-staff';

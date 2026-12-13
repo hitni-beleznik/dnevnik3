@@ -1,4 +1,5 @@
 'use client';
+import { csvEncodings,decodeCsv } from '../../../packages/domain/csv-encoding.mjs';
 import { useState } from 'react';
 import { api } from './client.mjs';
 import { name,displayDate } from './components.jsx';
@@ -11,9 +12,27 @@ const titles = { setup:'Увоз школских података',staff:'Ре�
   timetable:'Распоред часова',dashboard:'Преглед рада школе',inspection:'Преглед дневника',support:'Стручна служба',audit:'Траг измена' };
 const errors = { csv_header:'Проверите ред са називима колона.',csv_format:'Проверите наводнике и зарезе у датотеци.',
   csv_limit:'У једној датотеци може бити највише 500 редова.',register_rule:'Проверите датуме и могуће преклапање записа.',
+  import_queue_full:'Сачекајте да се заврши претходни увоз.',
+  csv_encoding:'Изаберите кодирање датотеке.',import_unavailable:'Увоз није завршен. Покушајте поново.',
+  timetable_empty:'Додајте бар један термин пре прве објаве.',
+  recovery_requires_setup:'За овај налог прво пошаљите везу за подешавање.',
+  calendar_term_locked:'Рок за закључивање је отворен или је веће закључено.',
+  calendar_recorded_lessons:'За овај дан већ постоје уписани часови.',
+  calendar_invalid_window:'Предлог би оставио полугодиште без важећег рока за закључивање.',
+  calendar_proposal_stale:'Календар је у међувремену измењен.',
+  first_setup_unavailable:'Прво подешавање није доступно за овај налог.',
+  rollback_report_required:'Потребна је пријава преузимања налога.',
+  rollback_audit_unverified:'Траг измена мора бити проверен пре враћања.',
+  rollback_unavailable:'Ниједна промена не може да се врати.',
   invalid_input:'Проверите унете податке.',record_unavailable:'Запис није доступан.',school_role_required:'Немате приступ овој радњи.' };
 export const officeUrl = (page,scope,filters={})=>root+'/'+page+'?'+new URLSearchParams({...scope,...filters});
 export const textDate = value=>value?displayDate(value.slice(0,10)):'—';
+
+const actionMessages={
+  setup:'Увоз чека на обраду.',
+  'rollback/approve':'Промене из пријаве су враћене.',
+  access:'Упутство је припремљено за слање.',
+};
 
 export function useOfficeAction(scope,reload) {
   const [busy,setBusy] = useState(false);
@@ -22,7 +41,7 @@ export function useOfficeAction(scope,reload) {
     setBusy(true);setStatus('');
     try {
       const result = await api('staff',root+'/'+path,{method:'POST',body:{...scope,...body}});
-      setStatus(path==='access'?'Упутство је припремљено за слање.':'Сачувано.');
+      setStatus(result.action==='proposed'?'Предлог чека одобрење директора.':actionMessages[path]??'Сачувано.');
       reload?.();
       return result;
     } catch (error) {
@@ -51,7 +70,7 @@ export function SchoolOffice({t,view,navigate,onBack}) {
     inspection:Inspection,support:Support,audit:AuditOffice};
   const Content=sections[page];
   return <Screen t={t} title={allowed[page]?titles[page]:'Управа школе'} context={school?.name}
-    onBack={Content?()=>navigate({view:'office'}):onBack}>
+    onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
     {resource.data && !school && <p>{t('Немате приступ управи школе.')}</p>}
     {resource.data?.schools.length>1 && <label>{t('Школа')}<select value={school.id} onChange={event=>setSelected(event.target.value)}>
@@ -66,11 +85,20 @@ export function SchoolOffice({t,view,navigate,onBack}) {
 function ActionStatus({t,action}) {
   return action.status && <p role="status">{t(action.status)}</p>;
 }
-function Select({t,label,name,items,value,onChange,optional=false}) {
-  return <label>{t(label)}<select aria-label={t(label)} name={name} value={value} onChange={onChange} required={!optional}>
-    <option value="">{t(optional?'—':'Изаберите')}</option>
+function Select({t,label,name,items,value,onChange,optional=false,wrap=false}) {
+  const [picked,setPicked]=useState('');
+  const placeholder=t(optional?'—':'Изаберите');
+  const select=<select aria-label={t(label)} name={name} value={value} onChange={event=>{
+    if (wrap) setPicked(event.target.value);
+    onChange?.(event);
+  }} required={!optional}>
+    <option value="">{placeholder}</option>
     {items.map(([id,text])=><option key={id} value={id}>{t(text)}</option>)}
-  </select></label>;
+  </select>;
+  const selected=wrap?items.find(([id])=>String(id)===(value??picked))?.[1]:null;
+  return <label>{t(label)}{wrap?<span className="wrapped-select">
+    <span aria-hidden="true">{selected?t(selected):placeholder}</span>{select}
+  </span>:select}</label>;
 }
 function Table({t,headers,rows,empty='Нема записа.'}) {
   if (!rows.length) return <p>{t(empty)}</p>;
@@ -86,7 +114,8 @@ const csvKinds = {
   members:['Чланови група','class,group,first,last,from,to'],assignments:['Задужења наставника','class,subject,teacher,group'],
   timetable:['Распоред','class,subject,teacher,group,weekday,period,shift,room,from,to'],calendar:['Календар','date,kind,weekday'],
 };
-const reportLabels = { create:'Нови запис',update:'Измена',unchanged:'Већ уписано',invalid_input:'Неисправна вредност',
+const reportLabels = { proposed:'Предлог чека одобрење директора',calendar_term_locked:errors.calendar_term_locked,
+  calendar_recorded_lessons:errors.calendar_recorded_lessons,create:'Нови запис',update:'Измена',renew:'Обнова позива',unchanged:'Већ уписано',invalid_input:'Неисправна вредност',
   timetable_conflict:'Преклапање у распореду',register_rule:'Проверите ограничења записа',record_conflict:'Подаци се разликују од постојећег записа',
   ambiguous_match:'Пронађено је више особа или записа',codebook_code:'Шифра није у шифарнику',class_unavailable:'Одељење није пронађено',
   group_unavailable:'Група није пронађена',student_unavailable:'Ученик није пронађен',teacher_unavailable:'Наставник није пронађен',
@@ -99,41 +128,79 @@ function Setup({t,scope}) {
   const [file,setFile]=useState();
   const [content,setContent]=useState('');
   const [report,setReport]=useState();
+  const [encoding,setEncoding]=useState('');
+  const [detected,setDetected]=useState('');
+  const [busy,setBusy]=useState(false);
+  async function submit(csv,confirm=false) {
+    setBusy(true);
+    setReport(undefined);
+    try {
+      const queued=await action.send('setup',{kind,csv,confirm});
+      if (!queued) return;
+      const deadline=Date.now()+60000;
+      let state;
+      while (Date.now()<deadline) {
+        const job=await api('staff',officeUrl('setup/result',scope,{id:queued.id}));
+        if (job.result) {
+          if (job.result.error) throw new Error(job.result.error);
+          setReport(job.result);
+          action.setStatus('');
+          return;
+        }
+        if (job.state!==state) {
+          state=job.state;
+          action.setStatus(state==='queued'?'Увоз чека на обраду.':confirm?'Подаци се уписују.':'Подаци се проверавају.');
+        }
+        await new Promise(resolve=>setTimeout(resolve,300));
+      }
+      throw new Error('import_unavailable');
+    } catch (error) {
+      action.setStatus(errors[error.message] || errors.import_unavailable);
+    } finally {setBusy(false);}
+  }
   async function preview(event) {
     event.preventDefault();
     if (!file || file.size>120000) { action.setStatus('Изаберите мању CSV датотеку.'); return; }
-    const csv=await file.text();
-    setContent(csv);
-    const result=await action.send('setup',{kind,csv});
-    setReport(result);
-    if (result) action.setStatus('');
-  }
-  async function confirm() {
-    const result=await action.send('setup',{kind,csv:content,confirm:true});
-    if (result) setReport(result);
+    let decoded;
+    try { decoded=decodeCsv(new Uint8Array(await file.arrayBuffer()),encoding || undefined); }
+    catch { action.setStatus(errors.csv_encoding); return; }
+    setContent(decoded.csv);
+    setDetected(decoded.encoding);
+    await submit(decoded.csv);
   }
   return <>
     <ResourceStatus t={t} resource={resource}/>
     <form className="panel stack" onSubmit={preview}>
-      <label>{t('Врста података')}<select value={kind} onChange={event=>{setKind(event.target.value);setReport(undefined);}}>
+      <label>{t('Врста података')}<select value={kind} disabled={busy} onChange={event=>{setKind(event.target.value);setReport(undefined);}}>
         {Object.entries(csvKinds).map(([key,[title]])=><option key={key} value={key}>{t(title)}</option>)}
       </select></label>
       <p>{t('Први ред датотеке')} <code>{csvKinds[kind][1]}</code></p>
       <a download={kind+'.csv'} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(csvKinds[kind][1]+'\n')}>{t('Преузми образац')}</a>
       {kind==='subjects' && <ul>{resource.data?.codebook.map(row=><li key={row.code}>{row.code} · {t(row.name)}</li>)}</ul>}
-      <label>{t('CSV датотека')}<input type="file" accept=".csv,text/csv" required onChange={event=>{
+      <label>{t('CSV датотека')}<input type="file" accept=".csv,text/csv" required disabled={busy} onChange={event=>{
         setFile(event.target.files[0]);setReport(undefined);
       }}/></label>
-      <button className="primary" disabled={action.busy}>{t('Прегледај увоз')}</button>
+      <label>{t('Кодирање')}<select value={encoding} disabled={busy} onChange={event=>{
+        setEncoding(event.target.value);setReport(undefined);
+      }}><option value="">{t('Аутоматски')}</option>
+        {csvEncodings.map(value=><option key={value} value={value}>{value.toUpperCase()}</option>)}
+      </select></label>
+      {['pupils','guardians','members'].includes(kind) && <p>{t('Додатне колоне за разликовање ученика')} <code>job, birth_date</code></p>}
+      {kind==='guardians' && <p>{t('Додатне колоне за име старатеља')} <code>guardian_first, guardian_last</code></p>}
+      <button className="primary" disabled={busy}>{t('Прегледај увоз')}</button>
     </form>
     <ActionStatus t={t} action={action}/>
     {report && <section className="panel stack">
       <h2>{t(report.committed?'Извештај о увозу':'Преглед увоза')}</h2>
-      <Table t={t} headers={['Ред','Исход']} rows={report.rows.map(row=>[row.line,reportLabels[row.error||row.action]||'Проверите ред'])}/>
+      <p>{t('Кодирање')} · {detected.toUpperCase()}</p>
+      <Table t={t} headers={['Ред','Вредности','Исход']} rows={report.rows.map(row=>[row.line,
+        Object.entries(row.values).map(([field,value])=><div key={field}>{field} · {['email','teacher','job'].includes(field)?value:t(value)}</div>),
+        <span className={row.error?'import-error':undefined}>{t(reportLabels[row.error||row.action]||'Проверите ред')}
+          {row.fields?.length?' · '+row.fields.join(', '):''}</span>])}/>
       {report.committed?<p role="status">{t('Број сачуваних редова')} · {report.applied}</p>:
         report.rows.some(row=>row.error)?<p>{t('Исправите означене редове и поново учитајте датотеку.')}</p>:
           <><p>{t(kind==='guardians'?'Потврдом се позиви припремају за слање.':'Потврдите упис ових редова.')}</p>
-            <button className="primary" disabled={action.busy} onClick={confirm}>{t('Потврди увоз')}</button></>}
+            <button className="primary" disabled={busy} onClick={()=>submit(content,true)}>{t('Потврди увоз')}</button></>}
     </section>}
   </>;
 }
@@ -142,9 +209,11 @@ const roleLabels = { teacher:'Наставник',class_teacher:'Разредн�
   coordinator:'Координатор',director:'Директор' };
 function Staff({t,scope,school}) {
   const resource=useResource('staff',officeUrl('staff',scope));
-  const action=useOfficeAction(scope,resource.reload);
+  const hardware=useResource('staff',school.director?officeUrl('hardware-requests',scope):null);
+  const action=useOfficeAction(scope,()=>{resource.reload();hardware.reload();});
   const [user,setUser]=useState('');
   const [accessRequest,setAccessRequest]=useState();
+  const [setupLink,setSetupLink]=useState();
   const data=resource.data;
   const people=data?.staff.map(row=>[row.id,name(row)])??[];
   const teacherOptions=data?.staff.filter(row=>row.roles.includes('teacher')).map(row=>[row.id,name(row)])??[];
@@ -181,18 +250,39 @@ function Staff({t,scope,school}) {
       }}>
         <h2>{t('Приступни кључеви и опоравак налога')}</h2>
         <Select t={t} name="user" label="Запослени" items={people}/>
-        <Select t={t} name="action" label="Радња" items={[['hardware','Издај безбедносни кључ'],['recovery','Опоравак после губитка уређаја']]}/>
+        <Select t={t} name="action" label="Радња" items={[['first_setup','Пошаљи везу за прво подешавање'],['print_setup','Одштампај везу за прво подешавање'],['hardware','Издај безбедносни кључ'],['recovery','Опоравак после губитка уређаја']]}/>
         <button disabled={action.busy}>{t('Припреми упутство')}</button>
         {accessRequest && <div className="stack">
           <p>{t(accessRequest.action==='recovery'?'Опоравак одјављује запосленог и поништава старе кључеве.':
             'Запослени ће добити везу за подешавање кључа.')}</p>
           <div className="actions"><button type="button" className="primary" disabled={action.busy} onClick={async ()=>{
-            if (await action.send('access',accessRequest)) setAccessRequest(undefined);
+            setSetupLink(undefined);
+            const result=await action.send('access',accessRequest);
+            if (result) {setSetupLink(result.link);setAccessRequest(undefined);}
           }}>{t('Потврди')}</button><button type="button" onClick={()=>setAccessRequest(undefined)}>{t('Одустани')}</button></div>
         </div>}
+        {setupLink && <section className="setup-print stack">
+          <p>{t('Веза за прво подешавање')}</p>
+          <a href={setupLink}>{setupLink}</a>
+          <button type="button" onClick={()=>window.print()}>{t('Штампај')}</button>
+        </section>}
       </form>
     </>}
     {data && school.director && <section className="panel stack">
+      <h2>{t('Безбедносни кључеви управе')}</h2>
+      <form className="stack" onSubmit={event=>{
+        event.preventDefault();
+        action.send('hardware-requests',{user:new FormData(event.currentTarget).get('user')});
+      }}>
+        <Select t={t} name="user" label="Налог управе" items={data.staff.filter(row=>row.roles.some(
+          role=>['director','coordinator','secretary','pedagogue'].includes(role))).map(row=>[row.id,name(row)])}/>
+        <button disabled={action.busy}>{t('Предложи издавање кључа')}</button>
+      </form>
+      {hardware.data?.map(row=><div key={row.id} className="split">
+        <span>{t(people.find(([id])=>id===row.user_id)?.[1]??'Налог управе')}</span>
+        {row.can_approve?<button disabled={action.busy} onClick={()=>action.send('hardware-requests/approve',{request:row.id})}>
+          {t('Одобри издавање кључа')}</button>:<span>{t('Чека другог директора')}</span>}
+      </div>)}
       <h2>{t('Приступ здравственим подацима')}</h2>
       <Table t={t} headers={['Одељење','Разредни старешина','Потврда']} rows={data.classes.filter(row=>row.class_teacher_id).map(row=>[
         row.label,people.find(([id])=>id===row.class_teacher_id)?.[1]??'—',row.confirmed?t('Потврђено'):
@@ -218,7 +308,7 @@ function Groups({t,scope,school,year}) {
     {data && <section className="panel stack">
       <Select t={t} label="Одељење" value={classId} onChange={event=>{setClass(event.target.value);setGroup('');setPupil('');}}
         items={data.classes.map(row=>[row.id,row.label])}/>
-      {classId && <Select t={t} label="Група" value={groupId} onChange={event=>setGroup(event.target.value)}
+      {classId && <Select t={t} wrap label="Група" value={groupId} onChange={event=>setGroup(event.target.value)}
         items={groups.map(row=>[row.id,row.name])} optional/>}
       {school.coordinator && classId && <form className="stack" key={groupId} onSubmit={async event=>{
         event.preventDefault();
@@ -254,7 +344,8 @@ const weekdays=['Понедељак','Уторак','Среда','Четврта
 const dayKinds={school:'Настава',holiday:'Без наставе',saturday_as:'Радна субота'};
 function Calendar({t,scope,school,year}) {
   const resource=useResource('staff',officeUrl('calendar',scope));
-  const action=useOfficeAction(scope,resource.reload);
+  const proposals=useResource('staff',officeUrl('calendar/proposals',scope));
+  const action=useOfficeAction(scope,()=>{resource.reload();proposals.reload();});
   const [day,setDay]=useState(()=>new Date().toISOString().slice(0,10));
   const [kind,setKind]=useState('school');
   const data=resource.data;
@@ -300,6 +391,16 @@ function Calendar({t,scope,school,year}) {
           {data.some(row=>row.day===day&&row.local)&&<button type="button" disabled={action.busy}
             onClick={()=>action.send('calendar/remove',{date:day})}>{t('Врати национални календар')}</button>}</div>
       </form>}
+    </section>}
+    {proposals.data?.length>0 && <section className="panel stack">
+      <h2>{t('Предлози за измену календара')}</h2>
+      <Table t={t} headers={['Датум','Врста дана','Предложени рок','Одобрење']} rows={proposals.data.map(row=>[
+        textDate(row.day),dayKinds[row.kind]??'Врати национални календар',
+        <div>{row.old_first!==row.new_first && <p>{t('Почетак наставе')} · {textDate(row.new_first)}</p>}
+          <p>{textDate(row.new_opens)} – {textDate(row.new_closes)}</p></div>,
+        school.director && !row.own?<button onClick={()=>action.send('calendar/approve',{id:row.id})} disabled={action.busy}>
+          {t('Одобри измену')} · {textDate(row.day)}</button>:t('Чека одобрење'),
+      ])}/>
     </section>}
     <ActionStatus t={t} action={action}/>
   </>;
@@ -349,7 +450,7 @@ function Timetable({t,scope,school,year}) {
       <div className="form-row">
         <Select t={t} label="Приказ" value={dimension} onChange={event=>{setDimension(event.target.value);setFilter('');}}
           items={Object.entries({class_id:'По одељењу',teacher_id:'По наставнику',room:'По учионици'})}/>
-        {filters.length>0&&<Select t={t} label="Избор приказа" value={option} items={filters} onChange={event=>setFilter(event.target.value)}/>}
+        {filters.length>0&&<Select t={t} wrap label="Избор приказа" value={option} items={filters} onChange={event=>setFilter(event.target.value)}/>}
         <Select t={t} label="Смена" value={shift} items={Object.entries(shifts)} onChange={event=>setShift(event.target.value)}/>
       </div>
       <p>{t('Последња објављена верзија')} · {data.version||'—'}</p>
@@ -391,7 +492,7 @@ function Timetable({t,scope,school,year}) {
       <h2>{t(edit.id?'Измена термина':'Нови термин')}</h2>
       {!edit.id && (cells.get(edit.weekday+':'+edit.period_no)??[]).map(row=><button type="button" key={row.id}
         onClick={()=>setEdit(row)}>{t('Уреди')} · {t(slotText(row))}</button>)}
-      <Select t={t} label="Задужење" name="assignment" items={data.assignments.map(row=>[row.id,assignmentText(row)])}
+      <Select t={t} wrap label="Задужење" name="assignment" items={data.assignments.map(row=>[row.id,assignmentText(row)])}
         value={edit.assignment_id} onChange={event=>setEdit({...edit,assignment_id:event.target.value})}/>
       <div className="form-row">
         <label>{t('Дан')}<select name="weekday" defaultValue={edit.weekday}>{weekdays.slice(0,6).map((day,index)=>
@@ -431,8 +532,9 @@ function Dashboard({t,scope,go}) {
     <ResourceStatus t={t} resource={totals}/>
     {totals.data&&<div className="assignment-grid">{Object.entries(metrics).map(([key,title])=>
       <button key={key} className="panel office-tile" aria-pressed={metric===key} onClick={()=>setMetric(key)}>
-        <strong>{totals.data[key]}</strong>{t(title)}</button>)}</div>}
+        <strong>{totals.data[key]>1000?'1000+':totals.data[key]}</strong>{t(title)}</button>)}</div>}
     {metric&&<section className="panel stack"><h2>{t(metrics[metric])}</h2><ResourceStatus t={t} resource={details}/>
+      {details.data?.length===1000 && <p>{t('Списак приказује највише 1000 записа.')}</p>}
       {details.data&&<Table t={t} headers={dashboardColumns[metric]} rows={detailRows}/>}
       {metric==='requests'&&<div className="actions"><button onClick={()=>go('changes')}>{t('Захтеви за измену')}</button>
         <button onClick={()=>go('council-admin')}>{t('Управљање полугодиштима')}</button></div>}
@@ -478,7 +580,7 @@ function Support({t,scope}) {
   return <>
     <ResourceStatus t={t} resource={students}/>
     {data && <section className="panel stack">
-      <Select t={t} label="Ученици" value={pupil} onChange={event=>setPupil(event.target.value)}
+      <Select t={t} wrap label="Ученици" value={pupil} onChange={event=>setPupil(event.target.value)}
         items={data.map(row=>[row.id,[name(row),row.label,row.flagged?'За праћење':null].filter(Boolean).join(' · ')])}/>
       {person&&<p>{t(name(person))} · {t('Ниво ИОП-а')} {person.iop_level??'—'}</p>}
     </section>}
