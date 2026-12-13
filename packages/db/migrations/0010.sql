@@ -354,8 +354,9 @@ begin
   return new;
 end $$;
 
-drop index written_tests_class_id_test_date_idx;
-create index written_tests_class_date on written_tests(class_id,test_date);
+-- Keep the existing non-unique lookup index. The unique index was the second
+-- index created on these columns, and the calendar trigger now enforces the rule.
+drop index written_tests_class_id_test_date_idx1;
 create or replace function app.written_tests_limit() returns trigger language plpgsql security definer
 set search_path=pg_catalog,public,app,pg_temp as $$
 declare week_start date := date_trunc('week',new.test_date::timestamp)::date;

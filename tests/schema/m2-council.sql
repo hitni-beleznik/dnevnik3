@@ -72,4 +72,59 @@ begin
   end;
   raise notice 'PASS BUG-023: date updates cannot leave or enter the closed term';
 end $$;
+do $$
+declare
+  school uuid := app.demo_id(2);
+  class_id_value uuid := app.demo_id(15);
+  assignment uuid := app.demo_id(31);
+  teacher uuid := app.demo_id(7);
+  subject uuid := app.demo_id(20);
+  pupil uuid := (select student_id from enrollments where class_id=class_id_value order by roll_no limit 1);
+  week date := date_trunc('week',current_date::timestamp)::date+14;
+  sitting uuid := gen_random_uuid();
+begin
+  if app.assessment_rules() <> '{"count_short_checks":true,"descriptive_primary_behaviour_grades":[1]}'::jsonb then
+    raise exception 'Expected the current behaviour as the default';
+  end if;
+  insert into written_tests(school_id,class_id,subject_id,teacher_id,test_date,kind,note,assignment_id)
+    values(school,class_id_value,subject,teacher,week,'quiz','Short assessment fixture',assignment);
+  begin
+    insert into written_tests(school_id,class_id,subject_id,teacher_id,test_date,kind,note,assignment_id)
+      values(school,class_id_value,subject,teacher,week,'test','Same-day fixture',assignment);
+    raise exception 'Default rules must count the short assessment';
+  exception when unique_violation then null;
+  end;
+
+  insert into codebook_versions(codebook,version,published_on,entries)
+    select 'assessment_rules','temporary-schema-check',greatest(current_date,max(published_on)),
+      '{"count_short_checks":false,"descriptive_primary_behaviour_grades":[1,2,3,4,5]}'::jsonb
+    from codebook_versions where codebook='assessment_rules';
+  insert into written_tests(school_id,class_id,subject_id,teacher_id,test_date,kind,note,assignment_id)
+    select school,class_id_value,subject,teacher,week+offset_days,'quiz','Short assessment fixture',assignment
+    from generate_series(1,2) offset_days;
+  insert into written_tests(school_id,class_id,subject_id,teacher_id,test_date,kind,note,assignment_id)
+    select school,class_id_value,subject,teacher,week+offset_days,'test','Written assessment fixture',assignment
+    from generate_series(0,2) offset_days;
+  begin
+    insert into written_tests(school_id,class_id,subject_id,teacher_id,test_date,kind,note,assignment_id)
+      values(school,class_id_value,subject,teacher,week+3,'test','Fourth test fixture',assignment);
+    raise exception 'The weekly limit must still apply to regular tests';
+  exception when check_violation then
+    if sqlerrm<>'Class already has three written tests that week' then raise; end if;
+  end;
+  raise notice 'PASS BUG-032 setting: short-assessment counting can change while regular tests keep their limits';
+
+  insert into class_council_sessions(id,school_id,class_id,term,held_on,decisions)
+    values(sitting,school,class_id_value,'1',current_date,'[{"managed":true}]');
+  begin
+    insert into behaviour_grades(school_id,student_id,class_id,term,value,decided_by,council_session_id)
+      values(school,pupil,class_id_value,'1',5,teacher,sitting);
+    raise exception 'Expected the descriptive codebook rule to refuse a numeric grade';
+  exception when check_violation then
+    if sqlerrm<>'Behaviour grade mode does not match the school level' then raise; end if;
+  end;
+  insert into behaviour_grades(school_id,student_id,class_id,term,descriptive,decided_by,council_session_id)
+    values(school,pupil,class_id_value,'1','Сарађује на часу.',teacher,sitting);
+  raise notice 'PASS behaviour setting: a grade-five class accepts descriptive behaviour when configured';
+end $$;
 rollback;
