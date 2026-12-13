@@ -1,6 +1,6 @@
 # QA suite
 
-End-to-end cases for the M1 flows, written by a tester from a different vendor than the author. One spec per flow:
+End-to-end cases for the M1 and M2 flows, written by a tester from a different vendor than the author. One spec per flow:
 
 | spec | flow |
 | --- | --- |
@@ -12,6 +12,14 @@ End-to-end cases for the M1 flows, written by a tester from a different vendor t
 | `f17-outage.spec.mjs` | F17 working through an outage |
 | `ldr-lost-device-recovery.spec.mjs` | lost-device recovery by the coordinator |
 | `psr-parent-self-removal.spec.mjs` | parent self-removal |
+| `m2-account.spec.mjs`, `m2-leadership.spec.mjs`, `m2-register.spec.mjs` | M2 happy paths written by the author (F03, F04, F05, F10, bulk grades, S21, S39, shared computer, pupil access) |
+| `m2-f03-tests-bulk.spec.mjs` | F03 written-test schedule and BLK bulk grades: edge and negative cases |
+| `m2-f04-justification.spec.mjs` | F04 parent justifies an absence, class teacher decides |
+| `m2-f05-term-close.spec.mjs` | F05 proposals, class council, term close and freeze, minimum-grades warning |
+| `m2-f10-discipline.spec.mjs` | F10 disciplinary procedure |
+| `m2-s21-s39-s40.spec.mjs` | S21 descriptive assessment, S39 messages and quiet hours, S08 activities, S40 homework |
+| `m2-shared-passkey.spec.mjs` | SHC shared-computer mode and PKN passkey naming |
+| `m2-visual.spec.mjs` | VIS every M2 screen in both scripts with a class of 30 pupils and 12 subjects; pictures and measurements in `test-results/qa/m2-visual/` |
 
 ## Run
 
@@ -32,6 +40,7 @@ The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`razr
 - **Every case fails** on a console error, an uncaught page error or a 5xx response. A case that causes one on purpose (offline, stopped server, an expected 401) says so with `guard.allow(...)`.
 - **Every screen** gets an axe scan (`scan()` in `support/qa.mjs`), in the light and the dark colour scheme.
 - **Every case seeds its own school**, teacher, class and guardians through `support/qa.mjs` (synthetic data, written as the local demo administrator, the same way `tests/fixture.mjs` does). Cases can run alone and in any order.
+- **API-level cases** (most M2 edge and negative cases) use `support/m2.mjs`: a session made in the database and operations signed with that session's device key, sent through `/sync/push` exactly as the web client sends them.
 - **Case IDs** in the titles (`F01-E9`, `LDR-N1`, …) match the test plan.
 
 ## Known bugs

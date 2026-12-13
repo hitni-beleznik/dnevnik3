@@ -20,6 +20,8 @@ export const compose = (...args) => execFileSync('docker',['compose',...args],{ 
 const runner = readFileSync(new URL('./db-runner.mjs',import.meta.url));
 const token = () => randomBytes(32).toString('hex');
 const tag = () => randomBytes(3).toString('hex');
+let schoolCount = 0;
+let classCount = 0;
 
 /** Runs [text,values] statements in one transaction as the demo administrator. */
 export function sqlMany(statements) {
@@ -58,7 +60,7 @@ export function seedSchool() {
   const key = tag();
   const ids = { school:randomUUID(),coordinator:randomUUID(),director:randomUUID(),colleague:randomUUID(),math:randomUUID(),serbian:randomUUID() };
   sqlMany([
-    ['insert into schools(id,region_id,name,city) values($1,$2,$3,$4)',[ids.school,REGION,'ОШ „Пробна ' + key + '”','Демо насеље']],
+    ['insert into schools(id,region_id,name,city) values($1,$2,$3,$4)',[ids.school,REGION,'ОШ „Пробна школа ' + (++schoolCount) + '”','Демо насеље']],
     [`insert into users(id,first_name,last_name) values($1,'Милан','Координаторић'),($2,'Нина','Директорић'),($3,'Вида','Колегиница')`,
       [ids.coordinator,ids.director,ids.colleague]],
     [`insert into memberships(school_id,user_id,role) values($1,$2,'coordinator'),($1,$3,'director'),($1,$4,'teacher')`,
@@ -78,7 +80,8 @@ export function seedTeacher({ pupils = PUPILS,classTeacher = true,gradeLevel = 5
   const assignment = randomUUID();
   const setup = token();
   const students = pupils.map(([first_name,last_name],index) => ({ id:randomUUID(),first_name,last_name,roll_no:index+1 }));
-  const label = ['I','II','III','IV','V','VI','VII','VIII'][gradeLevel-1] + '-' + key;
+  // Labels look like real ones (V-3) so screenshots can be shown to people; the counter keeps them apart within a run.
+  const label = ['I','II','III','IV','V','VI','VII','VIII'][gradeLevel-1] + '-' + (++classCount);
   const email = 'qa-nastavnik-' + key + '@example.invalid';
   sqlMany([
     ['insert into users(id,first_name,last_name) values($1,$2,$3)',[teacher,'Проба','Проверић']],
