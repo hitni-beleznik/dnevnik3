@@ -1,0 +1,7 @@
+services:
+  push-sink:
+    image: dnevnik-v2-app
+    pull_policy: never
+    command: ["node", "tests/push-sink.mjs"]
+    depends_on: [valkey, api-staff]
+    networks: [data, front]

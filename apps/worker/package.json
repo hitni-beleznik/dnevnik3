@@ -1,0 +1,13 @@
+{
+  "name": "@dnevnik/worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/curves": "^2",
+    "graphile-worker": "^0.16",
+    "http_ece": "^1.2.0",
+    "pg": "^8",
+    "redis": "^5.12.5",
+    "web-push": "^3"
+  }
+}

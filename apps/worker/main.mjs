@@ -1,0 +1,134 @@
+import { run, Logger } from 'graphile-worker';
+import { createClient } from 'redis';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { p256 } from '@noble/curves/nist.js';
+import webpush from 'web-push';
+import { pool } from '../api/db.mjs';
+import { approvedPushEndpoint } from '../api/parent.mjs';
+
+const db = pool(process.env.JOBS_DB, 4);
+const redis = createClient({ url:process.env.REDIS_URL });
+redis.on('error', () => console.error('worker_valkey_error'));
+await redis.connect();
+await redis.set('push:vapid',JSON.stringify(webpush.generateVAPIDKeys()),{ NX:true });
+const vapid = JSON.parse(await redis.get('push:vapid'));
+webpush.setVapidDetails('mailto:register@example.invalid',vapid.publicKey,vapid.privateKey);
+
+const anchorPath = '/attestations/signing-key.pem';
+try {
+  const keys = generateKeyPairSync('ed25519');
+  await writeFile(anchorPath,keys.privateKey.export({ format:'pem',type:'pkcs8' }),{ flag:'wx',mode:0o600 });
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error;
+}
+const anchorKey = createPrivateKey(await readFile(anchorPath));
+const anchorPublic = createPublicKey(anchorKey);
+const anchorKeyId = createHash('sha256').update(anchorPublic.export({ format:'der',type:'spki' })).digest('hex');
+try {
+  await writeFile('/attestations/public.pem',anchorPublic.export({ format:'pem',type:'spki' }),{ flag:'wx' });
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error;
+}
+
+async function signatures() {
+  const { rows } = await db.query(`
+    select q.* from app.sync_signature_queue q where not exists (
+      select from app.checked_signatures c where (c.school_year_id,c.op_id)=(q.school_year_id,q.op_id)
+    ) order by q.received_at limit 250`);
+  for (const row of rows) {
+    const args = [row.school_year_id,row.op_id];
+    const { rows: [material] } = await db.query('select * from app.sync_signature_material($1,$2)',args);
+    let valid = false;
+    try {
+      const pub = createPublicKey({ key:material.public_key,format:'der',type:'spki' }).export({ format:'jwk' });
+      const point = Buffer.concat([Buffer.of(4),Buffer.from(pub.x,'base64url'),Buffer.from(pub.y,'base64url')]);
+      valid = p256.verify(material.signature,material.signed_digest,point,{ prehash:false,format:'der',lowS:false });
+    } catch {
+      // Malformed key or signature is treated as an invalid receipt.
+    }
+    if (!valid) {
+      console.error(JSON.stringify({ event:'receipt_signature_failed',id:row.op_id }));
+      continue;
+    }
+    await db.query('insert into app.checked_signatures(school_year_id,op_id) values($1,$2) on conflict do nothing',args);
+  }
+}
+
+async function anchors() {
+  const { rows } = await db.query(`
+    select t.* from app.audit_tips t where not exists (
+      select from audit_anchors a where (a.stream_kind,a.stream_id,a.audit_id,a.hash)=(t.stream_kind,t.stream_id,t.audit_id,t.hash)
+        and a.published_at>now()-interval '12 hours'
+    )`);
+  for (const tip of rows) {
+    const published = new Date();
+    const fields = [tip.stream_kind,tip.stream_id,tip.school_year_id,tip.audit_id,tip.hash.toString('hex'),published.toISOString()];
+    const body = Buffer.from(JSON.stringify(fields));
+    const signature = sign(null,body,anchorKey);
+    const path = '/attestations/' + randomUUID() + '.json';
+    await writeFile(path,JSON.stringify({ version:1,fields,key:anchorKeyId,signature:signature.toString('base64url') })+'\n',{ flag:'wx' });
+    const check = JSON.parse(await readFile(path,'utf8'));
+    if (!verify(null,Buffer.from(JSON.stringify(check.fields)),anchorPublic,Buffer.from(check.signature,'base64url'))) {
+      throw new Error('audit_attestation_invalid');
+    }
+    await db.query(`
+      insert into audit_anchors(school_id,school_year_id,stream_kind,stream_id,audit_id,hash,
+        signature,signing_key_id,published_at,publication_uri) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [tip.school_id,tip.school_year_id,tip.stream_kind,tip.stream_id,tip.audit_id,tip.hash,
+        signature,anchorKeyId,published,'file://' + path]);
+  }
+}
+
+async function notifications() {
+  const { rows } = await db.query(`
+    select d.* from app.deliverable_push() d where not exists (
+      select from app.push_deliveries p where p.notification_id=d.id and p.endpoint_hash=sha256(convert_to(d.endpoint,'UTF8'))
+    ) limit 100`);
+  const subjects = {
+    grade:'Нова оцена',absence:'Нови изостанак',login_alert:'Нова пријава',
+    transfer_guardian_disabled:'Проверите приступ старатеља',class_teacher_changed:'Промењен разредни старешина',
+  };
+  for (const row of rows) {
+    if (!approvedPushEndpoint(row.endpoint)) continue;
+    let terminal = false;
+    try {
+      const request = webpush.generateRequestDetails(
+        { endpoint:row.endpoint,keys:{ p256dh:row.p256dh,auth:row.auth } },
+        JSON.stringify({ id:row.id,title:subjects[row.kind] ?? 'Ново обавештење' }),
+        { TTL:300,topic:row.id.replaceAll('-','') });
+      const response = await fetch(request.endpoint, {
+        method:request.method,headers:request.headers,body:request.body,
+        redirect:'error',signal:AbortSignal.timeout(5000),
+      });
+      terminal = response.ok || [404,410].includes(response.status);
+      await response.body?.cancel();
+      if (!terminal) console.warn(JSON.stringify({ event:'push_delivery_failed',status:response.status }));
+    } catch (error) {
+      console.warn(JSON.stringify({ event:'push_delivery_failed',code:error.cause?.code ?? error.name }));
+    }
+    if (terminal) {
+      await db.query(`insert into app.push_deliveries(notification_id,endpoint_hash)
+        values($1,sha256(convert_to($2,'UTF8'))) on conflict do nothing`,[row.id,row.endpoint]);
+    }
+  }
+}
+
+const runner = await run({
+  connectionString:process.env.QUEUE_DB,concurrency:2,pollInterval:1000,
+  logger:new Logger(() => (level, message) => {
+    if (level === 'error') console.error('graphile_worker_error',message.split('\n')[0]);
+  }),
+  taskList:{ signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()') },
+});
+async function enqueue() {
+  await Promise.all(['signatures','anchors','notifications','expire'].map(task =>
+    runner.addJob(task,{}, { jobKey:task,jobKeyMode:'preserve_run_at',maxAttempts:3 })));
+}
+await enqueue();
+const ticker = setInterval(() => enqueue().catch(() => console.error('job_enqueue_failed')),3000);
+try { await runner.promise; } finally {
+  clearInterval(ticker);
+  await redis.quit();
+  await db.end();
+}

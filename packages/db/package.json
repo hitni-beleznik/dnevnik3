@@ -1,0 +1,9 @@
+{
+  "name": "@dnevnik/db",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "kysely": "^0.28",
+    "pg": "^8"
+  }
+}

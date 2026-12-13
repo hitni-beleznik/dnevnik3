@@ -1,0 +1,13 @@
+{
+  "name": "@dnevnik/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "fastify": "^5",
+    "pg": "^8",
+    "redis": "^5",
+    "@simplewebauthn/server": "^13",
+    "openpgp": "^6",
+    "zod": "^4"
+  }
+}

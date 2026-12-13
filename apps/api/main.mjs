@@ -1,0 +1,76 @@
+import Fastify from 'fastify';
+import { createClient } from 'redis';
+import { ZodError } from 'zod';
+import { authRoutes } from './auth.mjs';
+import { pool } from './db.mjs';
+import { parentRoutes } from './parent.mjs';
+import { Failure, security as createSecurity } from './request.mjs';
+import { staffRoutes } from './staff.mjs';
+import { syncRoutes } from './sync.mjs';
+
+const plane = process.env.PLANE;
+if (!['staff','parent'].includes(plane)) throw new Error('PLANE must be staff or parent');
+const origin = new URL(process.env.PUBLIC_ORIGIN).origin;
+const prefix = plane === 'staff' ? '/api/v1' : '/papi/v1';
+const db = {
+  auth:pool(process.env.AUTH_DB),
+  main:pool(plane === 'staff' ? process.env.STAFF_DB : process.env.PARENT_DB),
+  ...(plane === 'staff' ? { sync:pool(process.env.SYNC_DB) } : { standby:pool(process.env.STANDBY_DB),authStandby:pool(process.env.AUTH_STANDBY_DB,3) }),
+};
+const redis = createClient({ url:process.env.REDIS_URL, disableOfflineQueue:true });
+redis.on('error', () => console.error('rate_service_connection_error'));
+await redis.connect();
+
+const app = Fastify({ logger:false, bodyLimit:131072, trustProxy:1 });
+const security = createSecurity({ plane,redis,db,origin });
+const config = { plane,redis,db,origin,security };
+const counts = new Map();
+
+app.addHook('onRequest', async (request,reply) => {
+  reply.header('cache-control','no-store');
+  if (['POST','PUT','PATCH','DELETE'].includes(request.method) && request.headers.origin !== origin) {
+    throw new Failure(403,'origin_denied');
+  }
+});
+app.addHook('onResponse', async (_request,reply) => {
+  counts.set(reply.statusCode,(counts.get(reply.statusCode) || 0)+1);
+});
+app.setErrorHandler((error,request,reply) => {
+  if (error instanceof Failure) return reply.code(error.statusCode).send({ error:error.publicCode });
+  if (error instanceof ZodError) return reply.code(400).send({ error:'invalid_input' });
+  if (error.code === '28000') {
+    console.warn(JSON.stringify({ event:'authentication_failed',plane }));
+    return reply.code(401).send({ error:'session_or_invite_invalid' });
+  }
+  if (error.code === '42501') return reply.code(403).send({ error:'permission_denied' });
+  if (['23505','23503','23514','23P01'].includes(error.code)) return reply.code(409).send({ error:'register_rule' });
+  if ([400,413,415].includes(error.statusCode)) return reply.code(error.statusCode).send({ error:'invalid_input' });
+  console.error(JSON.stringify({ event:'request_failed',plane,code:error.code ?? 'unknown',route:request.routeOptions?.url }));
+  return reply.code(503).send({ error:'service_unavailable' });
+});
+app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error:'route_unavailable' }));
+app.get('/healthz', async () => ({ status:'ok',plane }));
+app.get('/readyz', async () => {
+  await Promise.all(Object.values(db).map(connection => connection.query('select 1')));
+  await redis.ping();
+  if (db.standby) await security.standby(db.standby);
+  return { status:'ready',plane };
+});
+app.get('/metrics', async (_request,reply) => reply.type('text/plain').send(
+  '# TYPE dnevnik_http_responses_total counter\n' +
+  [...counts].map(([status,count]) => 'dnevnik_http_responses_total{plane="' + plane + '",status="' + status + '"} ' + count).join('\n') + '\n'));
+
+authRoutes(app,prefix,config);
+if (plane === 'staff') {
+  staffRoutes(app,prefix,config);
+  syncRoutes(app,prefix,config);
+} else {
+  parentRoutes(app,prefix,config);
+}
+
+await app.listen({ host:'0.0.0.0',port:8080 });
+for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async () => {
+  await app.close();
+  await Promise.all(Object.values(db).map(connection => connection.end()));
+  await redis.quit();
+});

@@ -1,0 +1,203 @@
+import { generateAuthenticationOptions, generateRegistrationOptions,
+  verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
+import { createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
+import { z } from 'zod';
+import { uuid } from '../../packages/domain/write.mjs';
+import { rawToDer } from '../../packages/sync/signature.mjs';
+import { Failure, hash, randomToken, token } from './request.mjs';
+import { transaction } from './db.mjs';
+
+const publicKeyInput = z.base64url().max(200);
+const verifyInput = z.object({
+  attempt: uuid,
+  response: z.object({ id: z.base64url().max(2048) }).passthrough(),
+  device: uuid, publicKey: publicKeyInput,
+  deviceProof: z.base64url().length(86),
+  label: z.string().trim().min(1).max(80),
+});
+const signInFailed = () => new Failure(401, 'sign_in_failed');
+
+function deviceKey(bytes) {
+  try {
+    const key = createPublicKey({ key: bytes, format: 'der', type: 'spki' });
+    if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails.namedCurve === 'prime256v1') return key;
+  } catch {
+    // Invalid SPKI is an ordinary authentication failure.
+  }
+  throw signInFailed();
+}
+
+export function authRoutes(app, prefix, { security, plane, origin, redis, db }) {
+  const rpID = new URL(origin).hostname;
+  const seconds = plane === 'staff' ? 8 * 3600 : 30 * 86400;
+  const grantKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+
+  app.post(prefix + '/auth/passkey/options', async request => {
+    const { link, invite } = z.object({ link: token.optional(), invite: token.optional() }).parse(request.body);
+    await security.rate(request, 'passkey_options', link || invite, 60);
+    if ((link && plane !== 'staff') || (invite && plane !== 'parent') || (link && invite)) throw signInFailed();
+    let user;
+    let mode = 'authentication';
+    if (link || invite) {
+      user = await transaction(db.auth, async client => {
+        if (link) {
+          const { rows } = await client.query(`
+            select user_id from app.passkey_setups where token_hash=$1 and expires_at>now() and used_at is null`, [hash(link)]);
+          return rows[0]?.user_id;
+        }
+        const { rows } = await client.query('select app.guardian_invite_account($1) as user_id', [hash(invite)]);
+        return rows[0]?.user_id;
+      }, true);
+      if (!user) throw signInFailed();
+      const { rowCount } = await db.auth.query('select id from webauthn_credentials where user_id=$1 and revoked_at is null limit 1', [user]);
+      if (link || !rowCount) mode = 'registration';
+    }
+    const options = mode === 'registration'
+      ? await generateRegistrationOptions({
+          rpID, rpName: 'Отворени регистар', userName: user, userDisplayName: 'Корисник регистра',
+          userID: new TextEncoder().encode(user), attestationType: 'none',
+          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+          supportedAlgorithmIDs: [-7, -257],
+        })
+      : await generateAuthenticationOptions({ rpID, userVerification: 'required' });
+    const attempt = randomUUID();
+    await redis.set('challenge:' + attempt, JSON.stringify({
+      plane, mode, user, challenge: options.challenge,
+      linkHash: link ? hash(link).toString('hex') : undefined,
+      // The exact token is sent again by its holder. Store only its digest.
+      inviteHash: invite ? hash(invite).toString('hex') : undefined,
+    }), { EX: 180 });
+    return { attempt, mode, options };
+  });
+
+  app.post(prefix + '/auth/passkey/verify', async (request, reply) => {
+    const input = verifyInput.extend({ invite: token.optional() }).parse(request.body);
+    await security.rate(request, 'passkey_verify', input.response.id, 40);
+    const record = JSON.parse(await redis.getDel('challenge:' + input.attempt));
+    if (!record || record.plane !== plane || (input.invite ? hash(input.invite).toString('hex') : undefined) !== record.inviteHash) {
+      throw signInFailed();
+    }
+    if (input.invite) await security.rate(request, 'invite', record.user, 20);
+    const keyBytes = Buffer.from(input.publicKey, 'base64url');
+    if (!verify('sha256', Buffer.from(record.challenge), deviceKey(keyBytes),
+      rawToDer(Buffer.from(input.deviceProof, 'base64url')))) throw signInFailed();
+
+    const session = randomUUID();
+    const secret = randomToken();
+    const result = await transaction(db.auth, async client => {
+      let user = record.user;
+      let registration;
+      if (record.mode === 'registration') {
+        registration = await verifyRegistrationResponse({
+          response: input.response, expectedChallenge: record.challenge,
+          expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
+        }).catch(() => { throw signInFailed(); });
+        if (!registration.verified) throw signInFailed();
+      } else {
+        const { rows: [credential] } = await client.query(`
+          select id,user_id,public_key,sign_count from webauthn_credentials
+          where credential_id=$1 and revoked_at is null for update`, [Buffer.from(input.response.id, 'base64url')]);
+        if (!credential || (user && user !== credential.user_id)) throw signInFailed();
+        user = credential.user_id;
+        const assertion = await verifyAuthenticationResponse({
+          response: input.response, expectedChallenge: record.challenge, expectedOrigin: origin,
+          expectedRPID: rpID, requireUserVerification: true, credential: {
+            id: input.response.id, publicKey: new Uint8Array(credential.public_key), counter: Number(credential.sign_count),
+          },
+        }).catch(() => { throw signInFailed(); });
+        if (!assertion.verified) throw signInFailed();
+        await client.query('update webauthn_credentials set sign_count=$1 where id=$2',
+          [assertion.authenticationInfo.newCounter, credential.id]);
+      }
+      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director'] : ['guardian'];
+      const { rowCount } = await client.query('select id from memberships where user_id=$1 and active and role=any($2::member_role[])',
+        [user, roles]);
+      if (!rowCount && (plane !== 'parent' || !input.invite)) throw signInFailed();
+      if (record.linkHash) {
+        const used = await client.query(`
+          update app.passkey_setups set used_at=now() where token_hash=$1 and user_id=$2 and used_at is null and expires_at>now()`,
+          [Buffer.from(record.linkHash, 'hex'), user]);
+        if (!used.rowCount) throw signInFailed();
+      }
+
+      const { rows: [existing] } = await client.query('select user_id,public_key,revoked_at from devices where id=$1', [input.device]);
+      // Leave headroom for database clock granularity and the lifetime constraint.
+      const expiresAt = new Date(Date.now() + (seconds - 30) * 1000);
+      if (existing) {
+        if (existing.user_id !== user || existing.revoked_at || !existing.public_key.equals(keyBytes)) throw signInFailed();
+        await client.query(`insert into sessions(id,user_id,device_id,plane,token_hash,expires_at,ip_hash)
+          values($1,$2,$3,$4,$5,$6,$7)`, [session,user,input.device,plane,hash(secret),expiresAt,hash(request.ip)]);
+      } else {
+        await client.query('select app.open_device_session($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          [user,input.device,keyBytes,input.label,session,hash(secret),plane,expiresAt,hash(request.ip)]);
+      }
+      await client.query('select app.begin_credential_request($1,$2,$3)', [session,secret,plane]);
+      if (registration) {
+        const credential = registration.registrationInfo.credential;
+        await client.query('insert into webauthn_credentials(user_id,credential_id,public_key,sign_count) values($1,$2,$3,$4)',
+          [user,Buffer.from(credential.id,'base64url'),Buffer.from(credential.publicKey),credential.counter]);
+      }
+      if (input.invite) {
+        const { rows: [address] } = await client.query('select email from app.verified_addresses where user_id=$1', [user]);
+        if (!address) throw signInFailed();
+        const { rows: [{ accepted }] } = await client.query('select app.accept_guardian_invite($1,$2,$3,$4) as accepted',
+          [input.invite,session,secret,address.email]);
+        await client.query('select app.queue_recent_guardian_notifications($1)', [accepted]);
+      }
+      await client.query('insert into login_events(user_id,device_id,method,status,ip_hash) values($1,$2,$3,$4,$5)',
+        [user,input.device,'passkey','success',hash(request.ip)]);
+      if (!existing) await client.query('select app.queue_login_alert($1)', [session]);
+      return { user, session, device: input.device, newDevice: !existing, expiresAt };
+    });
+    security.setCookie(reply, session, secret, seconds - 30);
+    return result;
+  });
+
+  app.get(prefix + '/me/sessions', request => security.run(request, async (client, [session]) => {
+    const { rows } = await client.query(`
+      select s.id,s.device_id,d.label,s.created_at,s.expires_at,s.revoked_at,s.id=$1 as current
+      from sessions s join devices d on d.id=s.device_id
+      where s.user_id=(select user_id from sessions where id=$1) and s.plane=$2
+      order by s.created_at desc limit 100`, [session,plane]);
+    return rows;
+  }, { credential: true }));
+
+  app.get(prefix + '/me/devices', request => security.run(request, async (client, [session]) => {
+    const { rows } = await client.query(`
+      select d.id,d.label,d.created_at,d.revoked_at,d.id=s.device_id as current from devices d
+      join sessions s on s.user_id=d.user_id where s.id=$1 order by d.created_at desc limit 100`, [session]);
+    return rows;
+  }, { credential: true }));
+
+  app.delete(prefix + '/me/sessions', (request, reply) => security.run(request, async (client, [session]) => {
+    const { mode, id } = z.object({ mode: z.enum(['others','self','one']), id: uuid.optional() }).parse(request.body);
+    if (mode === 'one' && !id) throw new Failure(400, 'invalid_input');
+    await client.query(`
+      update sessions set revoked_at=now() where user_id=(select user_id from sessions where id=$1)
+      and plane=$2 and revoked_at is null
+      and (($3='others' and id<>$1) or ($3='self' and id=$1) or ($3='one' and id=$4))`, [session,plane,mode,id]);
+    if (mode === 'self' || id === session) reply.header('set-cookie', 'dnevnik_' + plane + '=; Path=' + prefix + '; Max-Age=0; HttpOnly; SameSite=Strict');
+    return { revoked: true };
+  }, { credential: true, write: true }));
+
+  app.delete(prefix + '/me/devices', request => security.run(request, async (client, [session]) => {
+    const { id } = z.object({ id: uuid }).parse(request.body);
+    await client.query(`
+      update devices set revoked_at=now() where id=$2 and revoked_at is null
+        and user_id=(select user_id from sessions where id=$1)`, [session,id]);
+    return { revoked: true };
+  }, { credential: true, write: true }));
+
+  if (plane === 'staff') app.post(prefix + '/devices', request => security.run(request, async (client, [session, secret]) => {
+    const input = z.object({ device: uuid, publicKey: publicKeyInput }).parse(request.body);
+    const { rows: [device] } = await client.query(`
+      select d.id,d.user_id from sessions s join devices d on d.id=s.device_id
+      where s.id=$1 and d.id=$2 and d.public_key=$3 and d.revoked_at is null`,
+      [session,input.device,Buffer.from(input.publicKey,'base64url')]);
+    if (!device) throw signInFailed();
+    await db.sync.query('select app.initialize_device_sync($1,$2,$3)', [device.id,session,secret]);
+    const grant = JSON.stringify({ device: device.id, user: device.user_id, expires: Date.now() + 7 * 86400000 });
+    return { grant, signature: sign('sha256', Buffer.from(grant), { key: grantKeys.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url'),
+      publicKey: grantKeys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url') };
+  }, { credential: true, write: true }));
+}

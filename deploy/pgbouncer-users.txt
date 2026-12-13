@@ -1,0 +1,5 @@
+"api_staff" "demo-staff"
+"api_parent" "demo-parent"
+"svc_auth" "demo-auth"
+"svc_sync" "demo-sync"
+"svc_jobs" "demo-jobs"

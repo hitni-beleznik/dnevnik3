@@ -1,0 +1,155 @@
+name: dnevnik-v2
+
+x-postgres: &postgres
+  image: dnevnik-v2-db
+  pull_policy: never
+  command:
+    - postgres
+    - -c
+    - shared_preload_libraries=request-identity
+    - -c
+    - max_prepared_transactions=0
+    - -c
+    - track_activity_query_size=100
+    - -c
+    - log_parameter_max_length=0
+    - -c
+    - log_parameter_max_length_on_error=0
+    - -c
+    - log_min_error_statement=panic
+    - -c
+    - max_connections=75
+    - -c
+    - shared_buffers=64MB
+    - -c
+    - timezone=Europe/Belgrade
+    - -c
+    - wal_receiver_status_interval=2s
+    - -c
+    - wal_sender_timeout=10s
+  mem_limit: 512m
+  networks: [data]
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+    interval: 2s
+    timeout: 2s
+    retries: 45
+
+x-app: &app
+  image: dnevnik-v2-app
+  pull_policy: never
+  environment: &base
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    REDIS_URL: redis://valkey:6379
+    AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
+    DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
+  depends_on:
+    pgbouncer:
+      condition: service_started
+    valkey:
+      condition: service_started
+  networks: [data, front]
+
+services:
+  pg-primary:
+    <<: *postgres
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: packages/db/Dockerfile
+    environment:
+      POSTGRES_PASSWORD: local-demo-admin
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - primary:/var/lib/postgresql/data
+      - .:/project:ro
+      - ./deploy/init-primary.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+  pg-standby:
+    <<: *postgres
+    entrypoint: ["/config/standby.sh"]
+    depends_on:
+      pg-primary:
+        condition: service_healthy
+    volumes:
+      - standby:/var/lib/postgresql/data
+      - ./deploy/standby.sh:/config/standby.sh:ro
+  pgbouncer:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.pooler
+    depends_on:
+      pg-primary:
+        condition: service_healthy
+      pg-standby:
+        condition: service_healthy
+    volumes:
+      - ./deploy/pgbouncer.ini:/config/pgbouncer.ini:ro
+      - ./deploy/pgbouncer-users.txt:/config/pgbouncer-users.txt:ro
+    networks: [data]
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server","--appendonly","yes"]
+    volumes: [valkey:/data]
+    networks: [data]
+  api-staff:
+    <<: *app
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    command: ["node", "apps/api/main.mjs"]
+    environment:
+      <<: *base
+      PLANE: staff
+      STAFF_DB: postgres://api_staff:demo-staff@pgbouncer:6432/primary
+      SYNC_DB: postgres://svc_sync:demo-sync@pgbouncer:6432/primary
+    volumes:
+      - health-keys:/health-keys:ro
+  api-parent:
+    <<: *app
+    command: ["node", "apps/api/main.mjs"]
+    environment:
+      <<: *base
+      PLANE: parent
+      PARENT_DB: postgres://api_parent:demo-parent@pgbouncer:6432/primary
+      AUTH_STANDBY_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/standby
+      STANDBY_DB: postgres://api_parent:demo-parent@pgbouncer:6432/standby
+  web:
+    image: dnevnik-v2-app
+    pull_policy: never
+    command: ["node", "deploy/web.mjs"]
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    environment:
+      DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
+    depends_on: [api-staff, api-parent]
+    networks: [front, ingress]
+  worker:
+    <<: *app
+    command: ["node", "apps/worker/main.mjs"]
+    environment:
+      <<: *base
+      JOBS_DB: postgres://svc_jobs:demo-jobs@pgbouncer:6432/primary
+      QUEUE_DB: postgres://queue_worker:demo-queue@pg-primary/postgres
+    volumes:
+      - attestations:/attestations
+    networks: [data, front, egress]
+  watchdog:
+    <<: *app
+    command: ["node", "apps/api/watchdog.mjs"]
+    environment:
+      WATCH_PRIMARY: postgres://request_watchdog:demo-watchdog@pg-primary/postgres
+      WATCH_STANDBY: postgres://request_watchdog:demo-watchdog@pg-standby/postgres
+    networks: [data]
+volumes:
+  primary:
+  standby:
+  health-keys:
+  attestations:
+  valkey:
+networks:
+  data:
+    internal: true
+  front:
+    internal: true
+  egress:
+  ingress:

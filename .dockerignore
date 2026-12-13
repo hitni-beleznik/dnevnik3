@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+.env
+test-results/
+playwright-report/
+tests/schema/.schema-test.*/
+.git
+**/node_modules
+**/.next
+**/out

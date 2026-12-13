@@ -1,0 +1,6 @@
+{
+  "name": "@dnevnik/sync",
+  "private": true,
+  "type": "module",
+  "dependencies": {}
+}

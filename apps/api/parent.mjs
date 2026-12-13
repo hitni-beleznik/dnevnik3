@@ -1,0 +1,84 @@
+import { z } from 'zod';
+import { uuid } from '../../packages/domain/write.mjs';
+import { Failure } from './request.mjs';
+import { encryptHealth } from './health.mjs';
+
+export function approvedPushEndpoint(value, test = process.env.DEMO_TEST_PUSH === '1') {
+  const url = new URL(value);
+  if (url.username || url.password || url.hash) return false;
+  if (test && url.origin === 'http://push-sink:8080') return true;
+  return url.protocol === 'https:' && !url.port && (
+    ['fcm.googleapis.com','updates.push.services.mozilla.com','web.push.apple.com'].includes(url.hostname)
+    || url.hostname.endsWith('.push.apple.com'));
+}
+
+export function parentRoutes(app, prefix, { security, redis }) {
+  const read = (path, handler) => app.get(prefix + path, (request, reply) => security.run(request, async client => {
+    reply.header('x-data-source','standby');
+    return handler(client,request);
+  }));
+  const write = (method,path,handler) => app.route({ method, url: prefix + path,
+    handler: request => security.run(request, client => handler(client,request), { write:true }) });
+
+  async function child(client, request) {
+    const id = uuid.parse(request.params.id);
+    const { rowCount } = await client.query('select id from parent_students where id=$1',[id]);
+    if (!rowCount) throw new Failure(404,'child_unavailable');
+    return id;
+  }
+  read('/children', async client => (await client.query('select * from parent_students order by last_name,first_name')).rows);
+  read('/children/:id/grades', async (client,request) => (await client.query(`
+    select g.*,s.subject_name,s.average,s.grade_count from parent_grades g
+    left join parent_subject_summary s using(school_id,school_year_id,class_id,student_id,subject_id)
+    where g.student_id=$1 order by g.graded_on desc,g.id desc`,[await child(client,request)])).rows);
+  read('/children/:id/absences', async (client,request) => (await client.query(
+    'select * from parent_absences where student_id=$1 order by lesson_date desc,period_no',[await child(client,request)])).rows);
+  read('/notifications', async client => (await client.query('select * from parent_notifications order by created_at desc limit 30')).rows);
+  read('/notification-prefs', async client => {
+    const { rows } = await client.query('select email_mode,push_enabled from notification_prefs where user_id=app.current_user()');
+    return rows[0] ?? { email_mode:'off',push_enabled:true };
+  });
+
+  write('PUT','/notification-prefs', async (client,request) => {
+    const prefs = z.object({ email_mode:z.enum(['off','instant','daily']), push_enabled:z.boolean() }).parse(request.body);
+    await client.query(`insert into notification_prefs(user_id,email_mode,push_enabled) values(app.current_user(),$1,$2)
+      on conflict(user_id) do update set email_mode=excluded.email_mode,push_enabled=excluded.push_enabled`,
+      [prefs.email_mode,prefs.push_enabled]);
+    return prefs;
+  });
+  read('/push-key', async () => {
+    const keys = JSON.parse(await redis.get('push:vapid'));
+    if (!keys) throw new Failure(503,'push_unavailable');
+    return { publicKey:keys.publicKey };
+  });
+  write('POST','/push-subscriptions', async (client,request) => {
+    const input = z.object({ endpoint:z.url().max(2048),keys:z.object({
+      p256dh:z.base64url().length(87),auth:z.base64url().length(22),
+    }) }).parse(request.body);
+    if (!approvedPushEndpoint(input.endpoint)) throw new Failure(422,'push_endpoint_unavailable');
+    await client.query(`insert into push_subscriptions(user_id,endpoint,p256dh,auth)
+      values(app.current_user(),$1,$2,$3)
+      on conflict(endpoint) do update set p256dh=excluded.p256dh,auth=excluded.auth`,
+      [input.endpoint,input.keys.p256dh,input.keys.auth]);
+    return { subscribed:true };
+  });
+
+  write('POST','/justifications', async (client,request) => {
+    const input = z.object({ school:uuid,year:uuid,absence:uuid,
+      reason:z.enum(['medical','family','school_activity','other']).optional(),
+      healthDetail:z.string().trim().min(1).max(8192).optional(),
+    }).refine(info => info.reason || info.healthDetail).parse(request.body);
+    let key = null;
+    let ciphertext = null;
+    if (input.healthDetail) {
+      const { rows: [recipient] } = await client.query('select * from app.justification_public_key($1,$2,$3)',
+        [input.school,input.year,input.absence]);
+      if (!recipient) throw new Failure(409,'health_key_unavailable');
+      key = recipient.key_id;
+      ciphertext = await encryptHealth(input.healthDetail,recipient.public_key);
+    }
+    await client.query(`insert into justification_requests(school_id,school_year_id,absence_id,reason,key_id,health_reason_ciphertext)
+      values($1,$2,$3,$4,$5,$6)`, [input.school,input.year,input.absence,input.reason,key,ciphertext]);
+    return { submitted:true };
+  });
+}
