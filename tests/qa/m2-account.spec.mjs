@@ -11,7 +11,7 @@ test('F7 shared sign-in has a two-hour limit, uses no offline storage, and expir
   await page.goto(origin+'/#setup='+data.setup);
   await page.getByLabel('Дељени рачунар').check();
   await page.getByText('Телефон без Google услуга',{ exact:true }).click();
-  await expect(page.getByText(/Proton Pass/)).toBeVisible();
+  await expect(page.getByText(/на пример Proton Pass/)).toBeVisible();
   await scan(page,'S01 shared sign-in and third-party passkey help');
   await m2Screenshot(page,info,'s01-shared-computer');
   const challenge = page.waitForResponse(response=>response.url().endsWith('/passkey/options'));

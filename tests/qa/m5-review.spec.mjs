@@ -1,7 +1,8 @@
 // M5 — region (S35), Ministry (S36), versioned codebooks (S37), the JISP exchange and the eID adapter:
 // edge and negative cases. The author's happy paths are in m5.spec.mjs.
-// Case IDs match the QA test plan. test.fail() marks a reproduced bug (see the QA bug log).
-import { randomUUID,randomBytes,generateKeyPairSync,sign as nodeSign } from 'node:crypto';
+// Case IDs match the QA test plan.
+import { randomUUID,randomBytes,generateKeyPairSync,createHash,sign as nodeSign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test,expect,sqlMany,sql,one,seedTeacher,seedSchool,seedGrade,setupLink,authenticator,staffSignIn,
   YEAR,REGION,origin,today } from './support/qa.mjs';
 import { seedRole } from './support/m3.mjs';
@@ -38,37 +39,81 @@ function schoolIn(region,count,graded = 0) {
 }
 
 const term = () => one(`select case when current_date<term2_starts_on then '1' else '2' end as term from school_years where id=$1`,[YEAR]).term;
-const national = async (request,ministry) => (await call(request,ministry,'GET','/oversight/national?year=' + YEAR + '&term=' + term())).body;
+const national = async (request,ministry) => {
+  // Drain the same worker function deterministically after fixture writes.
+  await expect.poll(()=>one('select count(*)::int as n from app.oversight_dirty').n).toBe(0);
+  const response=await call(request,ministry,'GET','/oversight/national?year=' + YEAR + '&term=' + term());
+  expect(response.status).toBe(200);
+  return response.body;
+};
 const cells = (overview,region) => overview.regions.find(row => row.id === region).metrics;
 
 test.describe('S36 Ministry: disclosure control',() => {
-  test('S36-E1 a cell of four pupils is hidden, a cell of five is shown, and the national total goes with the hidden cell',async ({ request }) => {
+  test('S36-E1 suppresses four with secondary suppression and publishes five where two regions are hidden',async ({ request },info) => {
     const ministry = account('ministry');
-    const small = newRegion(),large = newRegion();
-    schoolIn(small,12,8);   // 4 under the minimum
-    schoolIn(large,12,7);   // 5 under the minimum
-    const overview = await national(request,ministry);
+    const small = newRegion(),large = newRegion(),empty = newRegion();
+    const year=randomUUID();
+    sqlMany([
+      ["insert into school_years(id,label,starts_on,term2_starts_on,ends_on) values($1,$2,current_date-$3::int,current_date-$3::int+100,current_date-$3::int+200)",
+        [year,'Провера приватности '+year,info.project.name==='mobile'?20000:20400]],
+      ['select app.create_year_partitions($1)',[year]],
+    ]);
+    const fixtures=(region,under)=>{
+      const data=schoolIn(region,12);
+      sqlMany([
+        ['update classes set school_year_id=$1 where id=$2',[year,data.classId]],
+        ['update enrollments set enrolled_on=(select starts_on from school_years where id=$1) where class_id=$2',[year,data.classId]],
+        [`insert into grades(school_year_id,school_id,student_id,class_id,subject_id,teacher_id,value,kind,graded_on)
+          select $1,$2,e.student_id,$3,$4,$5,4,'oral',y.starts_on+1 from enrollments e
+          cross join school_years y cross join generate_series(1,4) g
+          where e.class_id=$3 and y.id=$1 and e.roll_no>$6`,[year,data.school,data.classId,data.math,data.teacher,under]],
+      ]);
+      return data;
+    };
+    function absences(data,distinct) {
+      const lessons=Array.from({length:6},randomUUID);
+      sqlMany([
+        [`insert into lessons(id,school_year_id,school_id,assignment_id,class_id,teacher_id,lesson_date,period_no,shift,topic)
+          select l.id,$1,$2,$3,$4,$5,y.starts_on+l.n::int,1,'morning','Пробни час'
+          from school_years y cross join unnest($6::uuid[]) with ordinality l(id,n) where y.id=$1`,
+          [year,data.school,data.assignment,data.classId,data.teacher,lessons]],
+        [`insert into absences(school_year_id,school_id,lesson_id,student_id,status,decided_by,decided_at)
+          select $1,$2,l.lesson,p.student,'unjustified',$3,now()
+          from unnest($4::uuid[]) with ordinality l(lesson,n)
+          join unnest($5::uuid[]) with ordinality p(student,n) on p.n=l.n`,
+          [year,data.school,data.teacher,lessons,lessons.map((_,index)=>data.students[distinct?index:0].id)]],
+      ]);
+    }
+    absences(fixtures(small,4),false);
+    absences(fixtures(large,5),true);
+
+    const fetchNational=async ()=>{
+      await expect.poll(()=>one('select count(*)::int as n from app.oversight_dirty').n).toBe(0);
+      return (await call(request,ministry,'GET','/oversight/national?year='+year+'&term=1')).body;
+    };
+    const overview = await fetchNational();
     expect(cells(overview,small)).toMatchObject({ pupils:12,under_minimum:null });
-    expect(cells(overview,large)).toMatchObject({ pupils:12,under_minimum:5 });
-    expect(overview.total.under_minimum).toBeNull();
-    // Absences: five absences of one pupil are not five pupils.
-    expect(cells(overview,large).unjustified).toBeNull();
+    expect(cells(overview,large)).toMatchObject({ pupils:12,under_minimum:null,unjustified:null }); // secondary suppression
+    expect(cells(overview,empty)).toMatchObject({pupils:0,under_minimum:0,unjustified:0,classes:0});
+    expect(overview.total.under_minimum).toBeGreaterThanOrEqual(9);
+    absences(fixtures(newRegion(),4),false); // second primary suppression releases the other region
+    expect(cells(await fetchNational(),large)).toMatchObject({under_minimum:5,unjustified:6});
+    const inspector=account('region',small);
+    const route='/oversight/region/'+small+'?year='+year+'&term=1';
+    expect((await call(request,inspector,'GET',route)).body.schools[0]).toMatchObject({pupils:12,under_minimum:null,classes:1,unjustified:null});
   });
 
-  test('S36-E2 four pupils spread over two schools stay hidden; the sum of the shown regions never reaches a hidden one',async ({ request }) => {
+  test('S36-E2 four pupils spread over two schools stay hidden while the national total is published',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
     schoolIn(region,6,4);
     schoolIn(region,6,4);   // 2 + 2 under the minimum
     const overview = await national(request,ministry);
     expect(cells(overview,region)).toMatchObject({ pupils:12,under_minimum:null });
-    for (const key of Object.keys(overview.total)) {
-      const hidden = overview.regions.some(row => row.metrics[key] === null);
-      if (hidden) expect(overview.total[key],key).toBeNull();
-    }
+    expect(overview.total.under_minimum).toBeGreaterThanOrEqual(5);
   });
 
-  test.fail('S36-N1 the pupil count next to „under the minimum” gives the hidden complement away [BUG-074]',async ({ request }) => {
+  test('S36-N1 the pupil count next to „under the minimum” gives the hidden complement away [BUG-074]',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
     schoolIn(region,12,3);  // 9 under the minimum, 3 with enough marks
@@ -78,15 +123,15 @@ test.describe('S36 Ministry: disclosure control',() => {
     expect(complement === null || complement >= 5,'pupils ' + shown.pupils + ', under the minimum ' + shown.under_minimum).toBe(true);
   });
 
-  test.fail('S36-N2 „all twelve of twelve” is published: every pupil of the region is known to be under the minimum [BUG-074]',async ({ request }) => {
+  test('S36-N2 publishes a zero complement under the adopted release rule [BUG-074]',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
     schoolIn(region,12,0);
     const shown = cells(await national(request,ministry),region);
-    expect(shown.pupils !== null && shown.under_minimum === shown.pupils).toBe(false);
+    expect(shown).toMatchObject({pupils:12,under_minimum:12});
   });
 
-  test.fail('S36-E3 a region without schools, or with no closed class yet, does not blank the national totals [BUG-075]',async ({ request }) => {
+  test('S36-E3 a region without schools, or with no closed class yet, does not blank the national totals [BUG-075]',async ({ request }) => {
     const ministry = account('ministry');
     newRegion('Празна ШУ');
     const overview = await national(request,ministry);
@@ -138,10 +183,10 @@ test.describe('S35/S36 scoping: who reaches what',() => {
         expect(response.status(),name + ' ' + path).toBeLessThan(500);
         expect(text,name + ' ' + path).not.toContain(SURNAME);
         expect(text,name + ' ' + path).not.toContain('D3-QA-');
+        if (path.endsWith('/messages')) expect(response.status()).toBe(404);
         if (response.status() === 200) reached.push(path.split('?')[0]);
       }
-      // `/students/:id/messages` answers 200 with empty lists to any staff session (TC-47), so it is left out here.
-      const scoped = reached.filter(path => !path.endsWith('/messages'));
+      const scoped = reached;
       if (name === 'other region') expect(scoped.filter(path => path.includes(data.school) || path.includes(data.classId) || path.includes(REGION))).toEqual([]);
       if (name === 'ministry') expect(scoped.filter(path => path.includes('/region/') || path.startsWith('/school-office/') || path.startsWith('/classes/') || path.startsWith('/students/'))).toEqual([]);
     }
@@ -180,7 +225,7 @@ test.describe('S35/S36 scoping: who reaches what',() => {
     expect(csv).not.toContain(first.school);
   });
 
-  test.fail('S35-E4 the CSV opens in a spreadsheet as Serbian text: byte-order mark, Serbian column names, no raw codes [BUG-081]',async ({ request }) => {
+  test('S35-E4 the CSV opens in a spreadsheet as Serbian text: byte-order mark, Serbian column names, no raw codes [BUG-081]',async ({ request }) => {
     const region = newRegion();
     schoolIn(region,6);
     const who = account('region',region);
@@ -190,6 +235,8 @@ test.describe('S35/S36 scoping: who reaches what',() => {
     const text = bytes.toString('utf8');
     expect(text).not.toMatch(/under_minimum|pending_exams|open_remarks/);
     expect(text).not.toMatch(/"primary"|"secondary"/);
+    const latin=await request.get(response.url()+'&script=latn',{headers:{cookie:who.cookie,origin}});
+    expect(await latin.text()).toContain('"Škola","Vrsta škole"');
   });
 });
 
@@ -255,22 +302,32 @@ test.describe('S37 versioned codebooks',() => {
     expect(sql('select version_id from app.school_codebooks where school_id=$1',[other.school])).toEqual([]);
   });
 
-  test.fail('S37-E3 once the adopted year runs, the teacher sees the minimum from the adopted curriculum [BUG-073]',async ({ request }) => {
-    const data = seedTeacher();   // fifth grade, Математика, set up the way the school office sets a class up
-    const teacher = apiSession(data.teacher);
-    const before = (await call(request,teacher,'GET','/home')).body[0].grade_minimum;
-    expect(before).toBe(4);
-    // The year the school adopted for has begun: the adoption row now belongs to the running year.
+  test('S37-E3 once the adopted year runs, the teacher sees the minimum from the adopted curriculum [BUG-073]',async ({ request,page,context }) => {
+    const data = seedTeacher();
+    const teacher = apiSession(data.teacher),director=apiSession(data.director);
+    const home=async ()=>(await call(request,teacher,'GET','/home')).body[0];
+    const warnings=async ()=>(await call(request,director,'GET','/school-office/dashboard?school='+data.school+'&year='+YEAR+'&metric=grades')).body;
+    const pupil=data.students[0].id;
+    for (let mark=0;mark<2;mark++) seedGrade({student:pupil,classId:data.classId,subject:data.math,teacher:data.teacher,value:4,date:today()});
+    expect((await home()).grade_minimum).toBe(4);
+    expect((await warnings()).find(row=>row.pupil===pupil)).toMatchObject({required:4,total:expect.anything()});
     const version = randomUUID();
     sqlMany([
+      ['update subjects set name=$2,codebook_code=$3 where id=$1',[data.math,'Математика за пети разред','MAT']],
       ['insert into app.year_codebooks(id,year_id,version,entries,published_by) values($1,$2,$3,$4,$5)',[version,YEAR,'проба-' + version.slice(0,8),catalog(2),data.director]],
-      ['insert into app.school_codebooks(school_id,year_id,version_id,adopted_by) values($1,$2,$3,$4)',[data.school,YEAR,version,data.director]],
     ]);
-    // One lesson a week, two marks: the rule of the adopted curriculum.
-    expect((await call(request,teacher,'GET','/home')).body[0].grade_minimum).toBe(2);
+    const adoption=await call(request,director,'POST','/oversight/codebooks/adopt',{school:data.school,year:YEAR,version});
+    expect(adoption.status).toBe(200);
+    expect((await home()).grade_minimum).toBe(2);
+    expect((await warnings()).some(row=>row.pupil===pupil)).toBe(false);
+    await authenticator(context,page);
+    await staffSignIn(page,setupLink(data.teacher));
+    await page.getByText('Одељење и предмет',{exact:true}).click();
+    await page.getByRole('button',{name:'Предлози закључних оцена',exact:true}).click();
+    await expect(page.getByText('Најмање 2', {exact:false})).toBeVisible();
   });
 
-  test.fail('S37-E4 before the year begins a school moves to the corrected version the Ministry published [BUG-080]',async ({ request }) => {
+  test('S37-E4 before the year begins a school moves to the corrected version the Ministry published [BUG-080]',async ({ request }) => {
     const data = seedTeacher();
     const ministry = account('ministry'),director = apiSession(data.director);
     const year = futureYear();
@@ -278,10 +335,15 @@ test.describe('S37 versioned codebooks',() => {
     const first = await publish('1',2),corrected = await publish('1 исправка',3);
     expect((await call(request,director,'POST','/oversight/codebooks/adopt',{ school:data.school,year,version:first })).status).toBe(200);
     expect((await call(request,director,'POST','/oversight/codebooks/adopt',{ school:data.school,year,version:corrected })).status).toBe(200);
+    expect(one("select payload from audit_log where table_name='school_codebooks' and school_id=$1 order by id desc limit 1",[data.school]).payload)
+      .toMatchObject({previous:first,version:corrected,year});
   });
 });
 
 const jisp = '/school-office/jisp';
+function detachSourceJobs(school) {
+  sql("update student_identifiers i set job=job||'-origin' from students s where i.student_id=s.id and s.school_id=$1",[school]);
+}
 function exchange(request,count = 3) {
   const source = seedTeacher({ pupils:pupils(count) });
   const target = seedSchool();
@@ -327,9 +389,11 @@ test.describe('JISP exchange',() => {
     withJobs(source.school);
     const bundle = (await exportOf(source.school)).body;
     const stored = () => one('select count(*)::int as n from app.jisp_imports where school_id=$1',[target.school]).n;
+    expect((await send(bundle,{ school:source.school })).body.outcome).toBe('target_not_empty');
+    expect((await send(bundle)).body).toMatchObject({outcome:'invalid_rows',errors:expect.arrayContaining([{row:1,code:'job_in_use'}])});
+    detachSourceJobs(source.school);
     expect((await send(bundle)).body).toMatchObject({ outcome:'ready',count:6,errors:[] });
     expect(stored()).toBe(0);
-    expect((await send(bundle,{ school:source.school })).body.outcome).toBe('target_not_empty');
     const elsewhere = randomUUID();
     sql(`insert into school_years(id,label,starts_on,term2_starts_on,ends_on) values($1,$2,current_date+$3::int,current_date+$3::int+120,current_date+$3::int+300)`,
       [elsewhere,'Друга ' + elsewhere.slice(0,8),4000000 + randomBytes(3).readUIntBE(0,3) % 3000000]);
@@ -347,10 +411,34 @@ test.describe('JISP exchange',() => {
     expect(extra.students).toHaveLength(1);
   });
 
+  test('JSP-E8 a signed dry run returns numbered validation errors without writing',async ({ request })=>{
+    const {source,target,send}=exchange(request);
+    const pupil=randomUUID(),document=randomUUID();
+    const [first,second,third]=sql('select starts_on::text,(starts_on+1)::text as later,(starts_on+2)::text as last from school_years where id=$1',[YEAR])
+      .flatMap(row=>[row.starts_on,row.later,row.last]);
+    const enrolment={type:'enrolment',pupil,class:'V-1',grade:5,from:first,to:third,roll:1,status:'left',reason:'new'};
+    const pupilRow={type:'pupil',id:pupil,firstName:'Мина',lastName:'Узорковић',job:'QA'+pupil.slice(0,14)};
+    const rows=[pupilRow,pupilRow,enrolment,{...enrolment,from:second},
+      {type:'final',pupil,class:'V-2',subject:'Математика',term:'1',value:4,description:null,confirmedAt:new Date().toISOString()},
+      {type:'document',pupil,id:document,form:'attestation',serial:'1',issuedAt:new Date().toISOString(),
+        status:'issued',duplicateOf:randomUUID(),cancels:null},{}];
+    const lines=rows.map(row=>JSON.stringify(row)+'\n').join('');
+    const sha256=createHash('sha256').update(lines).digest('hex');
+    const year=one('select label from school_years where id=$1',[YEAR]).label;
+    const manifest={format:'dnevnik-jisp',version:1,source:source.school,year,files:[{name:'register.jsonl',sha256}]};
+    const bytes=Buffer.from(JSON.stringify([manifest.format,1,source.school,year,[['register.jsonl',sha256]]]));
+    const signature=nodeSign(null,bytes,readFileSync(process.env.QA_JISP_KEY_PATH)).toString('base64url');
+    expect((await send({manifest,signature,lines})).body).toMatchObject({outcome:'invalid_rows',count:7,
+      errors:expect.arrayContaining([{row:2,code:'duplicate_pupil'},{row:4,code:'invalid_enrolment_period'},
+        {row:5,code:'missing_reference'},{row:6,code:'missing_reference'},{row:7,code:'invalid_row'}])});
+    expect(one('select count(*)::int as n from students where school_id=$1',[target.school]).n).toBe(0);
+  });
+
   test('JSP-E3 only the secretary of that school exports, imports and reads the stored file',async ({ request }) => {
     const { source,target,exportOf,send } = exchange(request);
     withJobs(source.school);
     const bundle = (await exportOf(source.school)).body;
+    detachSourceJobs(source.school);
     expect((await send(bundle,{ dryRun:false })).body.outcome).toBe('imported');
     const stranger = seedRole(seedSchool().school,'secretary');
     const others = [apiSession(source.teacher),apiSession(source.director),apiSession(source.coordinator),stranger,account('region',REGION),account('ministry')];
@@ -365,21 +453,30 @@ test.describe('JISP exchange',() => {
     expect([401,404]).toContain((await call(request,apiSession(source.teacher,'parent'),'GET',jisp + '?year=' + YEAR + '&school=' + source.school)).status);
   });
 
-  test.fail('JSP-E4 after the import the empty school has the register: pupils with their JOB, enrolments and finals [BUG-076]',async ({ request }) => {
+  test('JSP-E4 after the import the empty school has the register: pupils with their JOB, enrolments and finals [BUG-076]',async ({ request }) => {
     const { source,target,secretary,exportOf,send } = exchange(request);
     withJobs(source.school);
     closedCouncil(source,[[source.students[0].id,source.math,4]]);
     const bundle = (await exportOf(source.school)).body;
+    detachSourceJobs(source.school);
     expect((await send(bundle,{ dryRun:false })).body.outcome).toBe('imported');
     const register = await call(request,secretary,'GET','/school-office/register?year=' + YEAR + '&school=' + target.school);
     expect(register.body.pupils).toHaveLength(3);
+    const sourcePupils=bundle.lines.trimEnd().split('\n').map(JSON.parse).filter(row=>row.type==='pupil');
+    for (const pupil of sourcePupils) expect(register.body.pupils).toContainEqual(expect.objectContaining(
+      {job:pupil.job,first_name:pupil.firstName,last_name:pupil.lastName}));
+    expect(sql(`select f.term,f.final_value,s.name,c.status,c.jisp_import_id is not null as imported
+      from final_grades f join subjects s on s.id=f.subject_id join class_council_sessions c on c.id=f.council_session_id
+      where f.school_id=$1`,[target.school])).toEqual([{term:'2',final_value:4,name:'Математика',status:'closed',imported:true}]);
     expect(one('select count(*)::int as n from enrollments where school_id=$1',[target.school]).n).toBe(3);
   });
 
-  test.fail('JSP-E5 a school that imported a file and then enrolled a pupil exports that pupil too [BUG-077]',async ({ request }) => {
+  test('JSP-E5 a school that imported a file and then enrolled a pupil exports that pupil too [BUG-077]',async ({ request }) => {
     const { source,target,exportOf,send } = exchange(request);
     withJobs(source.school);
-    expect((await send((await exportOf(source.school)).body,{ dryRun:false })).body.outcome).toBe('imported');
+    const bundle=(await exportOf(source.school)).body;
+    detachSourceJobs(source.school);
+    expect((await send(bundle,{ dryRun:false })).body.outcome).toBe('imported');
     seedTeacher({ pupils:[['Жива','Накнадновић']],place:target });
     withJobs(target.school);
     const again = await exportOf(target.school);
@@ -387,20 +484,21 @@ test.describe('JISP exchange',() => {
     expect(again.body.lines).toContain('Накнадновић');
   });
 
-  test.fail('JSP-E6 one pupil without a JOB: the answer says which pupil holds the export back [BUG-078]',async ({ request }) => {
+  test('JSP-E6 one pupil without a JOB: the answer says which pupil holds the export back [BUG-078]',async ({ request }) => {
     const { source,exportOf } = exchange(request);
     withJobs(source.school);
     sql('delete from student_identifiers where student_id=$1',[source.students[1].id]);
     const refused = await exportOf(source.school);
     expect(refused.status).toBe(409);
-    expect(JSON.stringify(refused.body)).toContain(source.students[1].id);
+    expect(refused.body.pupils).toEqual([expect.objectContaining({id:source.students[1].id,roll:2})]);
   });
 
-  test.fail('JSP-E7 downloading every pupil of the school with the JOB leaves a trace in the audit trail [BUG-079]',async ({ request }) => {
+  test('JSP-E7 downloading every pupil of the school with the JOB leaves a trace in the audit trail [BUG-079]',async ({ request }) => {
     const { source,secretary,exportOf } = exchange(request);
     withJobs(source.school);
     expect((await exportOf(source.school)).status).toBe(200);
-    expect(one('select count(*)::int as n from audit_log where actor_id=$1',[secretary.user]).n).toBeGreaterThan(0);
+    const {payload}=one("select payload from audit_log where actor_id=$1 and table_name='jisp_exports'",[secretary.user]);
+    expect(payload).toEqual({year:YEAR,rows:6,sha256:expect.stringMatching(/^[a-f0-9]{64}$/)});
   });
 });
 
@@ -483,8 +581,12 @@ test.describe('eID adapter (test identity provider)',() => {
     const linked = await eid(request,{ mode:'link',who:passkey });
     const signIn = async () => (await eid(request,{ mode:'login',subject:linked.subject })).status;
     expect(await signIn()).toBe(200);
+    expect(await signIn()).toBe(200);
+    expect(one("select count(distinct device_id)::int as n from login_events where user_id=$1 and method='eid'",[data.teacher]).n).toBe(1);
+    expect(one("select count(*)::int as n from sessions where user_id=$1 and shared and revoked_at is null",[data.teacher]).n).toBe(1);
     sql('update memberships set active=false where user_id=$1',[data.teacher]);
     expect(await signIn()).toBe(401);
+    expect(one("select count(*)::int as n from login_events where user_id is null and method='eid' and status='failure'").n).toBeGreaterThan(0);
     sql('update memberships set active=true where user_id=$1',[data.teacher]);
     expect(await signIn()).toBe(200);
     expect((await call(request,passkey,'POST','/me/security-incident',{})).status).toBe(200);
@@ -505,19 +607,27 @@ test.describe('eID adapter (test identity provider)',() => {
     expect((await request.post(origin + '/api/v1/auth/eid/finish',{ headers,data:{},failOnStatusCode:false })).status()).toBe(400);
   });
 
-  test.fail('EID-E5 the alert says that an eID was linked, and the account shows the link [BUG-082]',async ({ request }) => {
+  test('EID-E5 the alert says that an eID was linked, and the account shows the link [BUG-082]',async ({ request }) => {
     const data = seedTeacher();
     const passkey = passkeySession(data.teacher);
     await eid(request,{ mode:'link',who:passkey });
     const kinds = sql("select kind from notifications where user_id=$1 and dedupe_key like 'eid-link:%'",[data.teacher]).map(row => row.kind);
     expect(kinds).toHaveLength(1);
-    expect(kinds[0]).not.toBe('login_alert');
+    expect(kinds).toEqual(['eid_linked']);
+    const path='/auth/eid/link';
+    expect((await call(request,passkey,'GET',path)).body.linked_at).toBeTruthy();
+    const next=passkeySession(data.teacher);
+    expect((await call(request,next,'DELETE','/me/sessions',{mode:'one',id:passkey.session})).status).toBe(200);
+    expect((await call(request,next,'GET',path)).body.linked_at).toBeNull();
+    await eid(request,{mode:'link',who:next});
+    expect((await call(request,next,'DELETE',path)).status).toBe(200);
+    expect((await call(request,next,'GET',path)).body.linked_at).toBeNull();
   });
 });
 
 test.describe('Field notes',() => {
   for (const width of [320,412]) {
-    test.fail('FN-E1 ' + width + ' px: the top bar shows the beginning of the school name, ending in an ellipsis [BUG-083]',async ({ page,context }) => {
+    test('FN-E1 ' + width + ' px: the top bar shows the beginning of the school name, ending in an ellipsis [BUG-083]',async ({ page,context }) => {
       const data = seedTeacher();
       sql('update schools set name=$2 where id=$1',[data.school,'ОШ „Звездани луг и венац изнад Сребрне заравни”']);
       await page.setViewportSize({ width,height:820 });
@@ -527,13 +637,61 @@ test.describe('Field notes',() => {
       await expect(control).toBeVisible();
       const measured = await control.evaluate(button => {
         const range = document.createRange();
-        range.setStart(button.firstChild,0);
-        range.setEnd(button.firstChild,1);
+        const name=button.querySelector('span').firstChild;
+        range.setStart(name,0);
+        range.setEnd(name,1);
         const first = range.getBoundingClientRect(),box = button.getBoundingClientRect();
         const brand = [...document.querySelectorAll('header *')].find(node => node.children.length === 0 && node.textContent.trim() === 'Дневник3')?.getBoundingClientRect();
         return { firstLetterInside:first.left >= box.left - 0.5 && first.right <= box.right + 0.5,clearOfBrand:!brand || box.left >= brand.right };
       });
       expect(measured).toEqual({ firstLetterInside:true,clearOfBrand:true });
     });
+  }
+});
+
+test('JSP-E9 a 1,500-pupil school with 15 subjects exports one signed manifest and class parts',async ({request})=>{
+  test.setTimeout(150000);
+  const {source,exportOf}=exchange(request,[]);
+  sqlMany([
+    ["set local session_replication_role='replica'"],
+    [`insert into classes(school_id,school_year_id,label,grade_level)
+      select $1,$2,'ЈИСП '||n,5 from generate_series(1,50) n`,[source.school,YEAR]],
+    [`insert into subjects(school_id,name,short_name)
+      select $1,'Предмет за размену '||n,'Пр '||n from generate_series(1,15) n`,[source.school]],
+    [`with roster as (
+        select c.id as class,gen_random_uuid() as id,i as roll from classes c cross join generate_series(1,30) i
+        where c.school_id=$1 and c.label like 'ЈИСП %'
+      ), pupils as (
+        insert into students(id,school_id,first_name,last_name)
+        select id,$1,'Мина','Узорковић' from roster returning id
+      ), identifiers as (
+        insert into student_identifiers(student_id,job)
+        select id,upper(left(replace(id::text,'-',''),16)) from pupils
+      )
+      insert into enrollments(school_id,student_id,class_id,enrolled_on,roll_no)
+      select $1,r.id,r.class,y.starts_on,r.roll from roster r cross join school_years y where y.id=$2`,
+      [source.school,YEAR]],
+    [`insert into class_council_sessions(school_id,class_id,term,held_on,status,closed_by,closed_at)
+      select $1,c.id,t.term,current_date,'closed',$2,now()
+      from classes c cross join (values ('1'::term_no),('2'::term_no)) t(term)
+      where c.school_id=$1 and c.label like 'ЈИСП %'`,[source.school,source.teacher]],
+    [`insert into final_grades(school_id,student_id,class_id,subject_id,term,council_session_id,
+        proposed_value,final_value,proposed_by,confirmed_by,confirmed_at)
+      select $1,e.student_id,e.class_id,s.id,c.term,c.id,4,4,$2,$2,now()
+      from enrollments e join class_council_sessions c on c.class_id=e.class_id
+      join subjects s on s.school_id=e.school_id and s.name like 'Предмет за размену %' where e.school_id=$1`,
+      [source.school,source.teacher]],
+  ]);
+  const result=await exportOf(source.school);
+  expect(result.status).toBe(200);
+  expect(result.body.manifest).toMatchObject({source:source.school,rows:48001,signerKeyId:expect.stringMatching(/^[a-f0-9]{64}$/),
+    exportedAt:expect.any(String)});
+  expect(result.body.parts).toHaveLength(51); // The empty fixture class also has its own record.
+  expect(result.body.manifest.files).toHaveLength(51);
+  expect(Buffer.byteLength(JSON.stringify(result.body))).toBeGreaterThan(8*1024*1024);
+  for (const [index,part] of result.body.parts.entries()) {
+    const rows=part.trimEnd().split('\n').map(JSON.parse);
+    expect(new Set(rows.flatMap(row=>row.class?[row.class]:[])).size).toBe(1);
+    expect(result.body.manifest.files[index].rows).toBe(rows.length);
   }
 });

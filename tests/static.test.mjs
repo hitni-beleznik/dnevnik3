@@ -27,3 +27,13 @@ test('static resolution confines real files, including symbolic links, to the ex
   await assert.rejects(staticFile(root, '/outside.txt'));
   await assert.rejects(staticFile(root, '/../private.txt'));
 });
+
+test('production refuses application test switches before startup', async () => {
+  const {assertRuntimeMode}=await import('../packages/domain/test-switches.mjs');
+  for (const key of ['DEMO_TEST_PUSH','DEMO_TEST_EID','D3_JISP_TEST_KEYS','D3_TEST_MODE']) {
+    assert.throws(()=>assertRuntimeMode({[key]:'1'},false),new RegExp(key));
+    assert.doesNotThrow(()=>assertRuntimeMode({[key]:'1'},true));
+  }
+  assert.throws(()=>assertRuntimeMode({DEMO_TEST_PUSH:'0'},false),/DEMO_TEST_PUSH/);
+  assert.doesNotThrow(()=>assertRuntimeMode({DEMO_TEST_PUSH:'',D3_EID_ENABLED:'1'},false));
+});

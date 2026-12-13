@@ -49,17 +49,19 @@ test('oversight separates regional data from national cells and pupil records',a
   sqlMany([[`insert into timetable_slots(school_id,class_id,assignment_id,teacher_id,weekday,period_no,shift,valid_from,valid_to)
     select $1,$2,$3,$4,1,1,'morning',monday,monday from (select date_trunc('week',current_date)::date-7 as monday) day`,
     [data.school,data.classId,data.assignment,data.teacher]]]);
+  await expect.poll(()=>one('select count(*)::int as n from app.oversight_dirty').n).toBe(0);
   const own=await call(request,inspector,'GET',url);
   expect(own.status).toBe(200);
   expect(own.body.schools.find(row=>row.id===data.school).planned).toBe(1);
   sqlMany([[`insert into calendar_days(school_year_id,school_id,day,kind)
     values($1,$2,date_trunc('week',current_date)::date-7,'holiday')`,[YEAR,data.school]]]);
+  await expect.poll(()=>one('select count(*)::int as n from app.oversight_dirty').n).toBe(0);
   const adjusted=await call(request,inspector,'GET',url);
   expect(adjusted.body.schools.find(row=>row.id===data.school).planned).toBe(0);
   const national=await call(request,ministry,'GET','/oversight/national?year='+YEAR+'&term=1');
   expect(national.status).toBe(200);
-  expect(national.body.regions.find(row=>row.id===other).metrics.pupils).toBeNull();
-  expect(national.body.total.pupils).toBeNull();
+  expect(national.body.regions.find(row=>row.id===other).metrics.pupils).toBe(0);
+  expect(national.body.total.pupils).toBeGreaterThanOrEqual(5);
   for (const payload of [own.body,national.body]) expect(JSON.stringify(payload)).not.toMatch(/first_name|last_name|student_id|"job"|"body"/);
   expect((await call(request,inspector,'GET','/students/'+data.students[0].id+'/card')).status).toBe(404);
 });
@@ -73,13 +75,20 @@ for (const width of [320,412]) {
     await authenticator(context,page);
     const setup=setupLink(data.teacher);
     await page.goto(origin+'/#setup='+setup);
-    await page.getByText('Телефон без Google услуга',{exact:true}).click();
+    await page.getByText('Приступни кључеви у Google Password Manager-у',{exact:true}).click();
     await expect(page.getByText(/Reset passkeys/)).toBeVisible();
     if (width===412) await shot(page,info,'passkey-help');
     await staffSignIn(page,setup);
     const control=page.getByRole('button',{name:'Школа, година и одељење'});
     await expect(control).toHaveAttribute('title',full);
-    expect(await control.evaluate(button=>button.scrollWidth>button.clientWidth&&getComputedStyle(button).textOverflow==='ellipsis')).toBe(true);
+    const name=control.locator('span');
+    expect(await name.evaluate(span=>{
+      const text=span.firstChild,first=document.createRange(),last=document.createRange();
+      first.setStart(text,0);first.setEnd(text,1);
+      last.setStart(text,text.length-1);last.setEnd(text,text.length);
+      const box=span.getBoundingClientRect();
+      return first.getBoundingClientRect().left>=box.left-0.5 && last.getBoundingClientRect().right>box.right;
+    })).toBe(true);
     await control.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByLabel('Школа',{exact:true})).toBeVisible();
@@ -145,11 +154,16 @@ test('secretary exchanges a signed register, with dry run, replay and tamper rej
   const send=(change={})=>call(request,secretary,'POST',path,{...scope,dryRun:true,...change});
   expect((await send({bundle:{...exported.body,lines:exported.body.lines+'{}\n'}})).status).toBe(400);
   expect((await send({bundle:{...exported.body,manifest:{...exported.body.manifest,version:2}}})).status).toBe(400);
+  sqlMany([["update student_identifiers i set job=job||'-origin' from students s where s.id=i.student_id and s.school_id=$1",[data.school]]]);
   expect((await send()).body.outcome).toBe('ready');
   expect((await send({dryRun:false})).body.outcome).toBe('imported');
   expect((await send({dryRun:false})).body.outcome).toBe('already_imported');
   const reexported=await call(request,secretary,'GET',exportOf(target.school));
-  expect(reexported.body).toEqual(exported.body);
+  expect(reexported.body.manifest.source).toBe(target.school);
+  const documents=await call(request,secretary,'GET','/school-office/documents?year='+YEAR+'&school='+target.school);
+  expect(documents.body.importedDocuments).toEqual([expect.objectContaining({form_type:'attestation',student_id:expect.any(String)})]);
+  const archived=await call(request,secretary,'GET',exportOf(target.school)+'&view=archive-file');
+  expect(archived.body).toEqual(exported.body);
   const archive=await call(request,secretary,'GET',exportOf(target.school)+'&view=archive');
   expect(archive.body.records).toEqual(exported.body.lines.trimEnd().split('\n').map(line=>JSON.parse(line)));
   expect((await call(request,director,'GET',exportOf(target.school)+'&view=archive')).status).toBe(403);
@@ -162,7 +176,7 @@ test('secretary exchanges a signed register, with dry run, replay and tamper rej
   await press('Увезени регистар');
   await expect(page.getByLabel('Врста записа')).toBeVisible();
   await page.getByLabel('Врста записа').selectOption('document');
-  await expect(page.getByText('Уверење · 1 · Издата')).toBeVisible();
+  await expect(page.getByText(/Уверење · [0-9]+ · Издата/)).toBeVisible();
   await shot(page,info,'jisp-archive');
 });
 
@@ -171,7 +185,7 @@ const catalog={subjects:[{code:'MAT',name:'Математика',numeric:true}],
   curricula:[{profile:'OSN',grade:5,subject:'MAT',weeklyHours:1,minimumGrades:2}],
   gradeTypes:[{code:'ORAL',name:'Усмено'}],behaviourScales:[{code:'OSN',name:'Владање',values:['Добро']}]};
 
-test('eID is off by default and the test IdP links a passkey session and signs in',async ({page,context,request},info)=>{
+test('eID is off by default and the test IdP links a passkey session and signs in',async ({page,context,browser,request},info)=>{
   if (process.env.QA_EID!=='1') {
     const response=await request.get(origin+'/api/v1/auth/eid');
     expect(await response.json()).toEqual({enabled:false});
@@ -189,10 +203,15 @@ test('eID is off by default and the test IdP links a passkey session and signs i
   await expect(page.getByText('еИД је повезан са налогом.')).toBeVisible();
   expect(one("select count(*)::int as n from audit_log where table_name='eid_links' and actor_id=$1",[data.teacher]).n).toBe(1);
   expect(one("select count(*)::int as n from notifications where user_id=$1 and dedupe_key like 'eid-link:%'",[data.teacher]).n).toBeGreaterThan(0);
-  await page.getByRole('button',{name:'Одјави се',exact:true}).click();
-  await shot(page,info,'eid-login');
-  await page.getByRole('button',{name:'Пријави ме преко еИД'}).click();
-  await expect(page.getByRole('heading',{name:'Моја одељења'})).toBeVisible();
+  const other=await browser.newContext();
+  try {
+    await other.addCookies((await context.cookies()).filter(cookie=>cookie.name==='d3-eid-mock'));
+    const signIn=await other.newPage();
+    await signIn.goto(origin);
+    await shot(signIn,info,'eid-login');
+    await signIn.getByRole('button',{name:'Пријави ме преко еИД'}).click();
+    await expect(signIn.getByRole('heading',{name:'Моја одељења'})).toBeVisible();
+  } finally {await other.close();}
   expect(one("select count(*)::int as n from login_events where user_id=$1 and method='eid'",[data.teacher]).n).toBe(1);
   expect(one("select count(*)::int as n from sessions where user_id=$1 and shared and revoked_at is null",[data.teacher]).n).toBe(1);
 });
@@ -254,14 +273,20 @@ test('oversight region, Ministry and calendar entry points',async ({page,context
   await press('Назад');
   await press('Шифарници');
   await page.getByLabel('Школска година',{exact:true}).selectOption(year);
-  await expect(page.getByLabel('Садржај шифарника (JSON)')).toBeVisible();
   await page.getByLabel('Ознака нове верзије').fill('2');
+  await page.getByText('Увоз шифарника (JSON)',{exact:true}).click();
   await page.getByLabel('Садржај шифарника (JSON)').fill(JSON.stringify({
-    ...catalog,curricula:[{...catalog.curricula[0],weeklyHours:2,minimumGrades:4}],
+    ...catalog,curricula:[{...catalog.curricula[0],weeklyHours:0}],
   },null,2));
+  await press('Учитај JSON');
+  await expect(page.getByRole('status')).toContainText(/Ред [0-9]+ · поље curricula.0.weeklyHours/);
+  await page.getByText('Увоз шифарника (JSON)',{exact:true}).click();
+  await press('Копирај верзију у образац');
+  await page.getByLabel('Наставни план 1 · Часова недељно').fill('2');
+  await page.getByLabel('Наставни план 1 · Најмањи број оцена').fill('4');
   await press('Прегледај верзију');
   await page.getByRole('checkbox',{name:/Прикажи разлике/}).check();
-  await expect(page.getByRole('heading',{name:'Наставни план'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Наставни план',exact:true}).last()).toBeVisible();
   await expect(page.getByRole('columnheader',{name:'После'})).toBeVisible();
   await shot(page,info,'codebooks');
 });

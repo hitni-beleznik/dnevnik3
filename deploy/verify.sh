@@ -37,8 +37,9 @@ export PARENT_ORIGIN="$PUBLIC_ORIGIN"
 docker compose up -d --build
 wait_for_api
 if [[ ${D3_BELGRADE_SEED:-0} == 1 ]]; then
-  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-seed.log"
+  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -v scale="${D3_BELGRADE_SCALE:-1}" -f /project/seed/belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-seed.log"
   docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-benchmark.log"
+  node seed/benchmark-belgrade.mjs | tee "$VERIFY_OUTPUT/belgrade-http.log"
 fi
 bash deploy/verify-security.sh bundle
 docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f - <tests/schema/m2-council.sql 2>&1 | tee "$VERIFY_OUTPUT/schema-m2.log"

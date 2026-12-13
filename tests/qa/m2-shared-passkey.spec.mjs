@@ -297,7 +297,7 @@ test.describe('PKN passkey naming',() => {
     for (const address of [origin + '/',parentOrigin + '/?plane=parent']) {
       await page.goto(address);
       await page.getByText('Телефон без Google услуга',{ exact:true }).click();
-      await expect(page.getByText(/Proton Pass/)).toBeVisible();
+      await expect(page.getByText(/на пример Proton Pass/)).toBeVisible();
       await button(page,'Latinica').click();
       await expect(page.getByText('Telefon bez Google usluga',{ exact:true })).toBeVisible();
       await expect(page.getByText(/U podešavanjima telefona izaberite upravljač pristupnim ključevima/)).toBeVisible();
