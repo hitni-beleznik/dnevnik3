@@ -1,6 +1,6 @@
 # QA suite
 
-End-to-end cases for the M1, M2 and M3 flows, written by a tester from a different vendor than the author. One spec per flow:
+End-to-end cases for the M1, M2, M3 and M4 flows, written by a tester from a different vendor than the author. One spec per flow:
 
 | spec | flow |
 | --- | --- |
@@ -27,6 +27,13 @@ End-to-end cases for the M1, M2 and M3 flows, written by a tester from a differe
 | `m3-director-support-inspection.spec.mjs` | F14 director dashboard with a 500-pupil benchmark, F09 change-request queue, PED support-service notes, INS inspection remarks, NAV office navigation |
 | `m3-keys-totp-recovery.spec.mjs` | KEY security-key issuing, TOTP emergency sign-in, REC lost-device recovery from the staff register |
 | `m3-visual-sweep.spec.mjs` | VIS3 every M3 screen in both scripts with 30 pupils, 15 subjects, 40 teachers and a 37-letter surname; pictures and measurements in `<QA_OUTPUT>/m3-sweep/` |
+| `m4-office.spec.mjs` | M4 cases written by the author (F11, F12, F13, S26, S06, S24 and S25 happy paths on the screen, parent across schools, the header switcher, screenshots) |
+| `m4-f11-exams.spec.mjs` | F11 make-up and class exams, annual record: eligibility, commission rules, period status, who records a result, the council record against the effective final |
+| `m4-f12-s26-register-transfer.spec.mjs` | F12 transfer between schools (what each side sees in every state, guardians, expiry, two-person rule) and S26 pupil register (search, enrolment input, departure, who reads it) |
+| `m4-f13-documents.spec.mjs` | F13 public documents: closed-term content, serial numbers under load, duplicates, cancellation, who reaches a PDF, PDFs at real size |
+| `m4-s06-card-photo.spec.mjs` | S06 student card: photo re-encoding and metadata, refused uploads, who reads a photo on both planes, card data by role, the card on the screen |
+| `m4-context-keys.spec.mjs` | CTX school, year and class switcher for staff of several schools; KEY-E1c one person with two roles in the key approval |
+| `m4-visual-sweep.spec.mjs` | VIS4 every M4 screen in both scripts with 30 pupils, 16 subjects, 40 teachers and a 100-character school name; pictures and measurements in `<QA_OUTPUT>/m4-sweep/` |
 
 ## Run
 
@@ -56,6 +63,7 @@ custom subnet.
 - **Every screen** gets an axe scan (`scan()` in `support/qa.mjs`), in the light and the dark colour scheme.
 - **Every case seeds its own school**, teacher, class and guardians through `support/qa.mjs` (synthetic data, written as the local demo administrator, the same way `tests/fixture.mjs` does). Cases can run alone and in any order.
 - **M3 cases** use `support/m3.mjs` on top of it (school-office calls, CSV upload with timing, roles, TOTP codes, the two-person rollback, the screen measurements of the sweep). `F06-E2` stops the staff API on purpose and starts it again; it runs on the desktop project only.
+- **M4 cases** use `support/m4qa.mjs` on top of it (closed councils as fixtures, exam periods with a commission, PDFs fetched from the worker). `F12-E6` adds 260 schools and `CTX-E3` a school year, each removes them again and runs on the desktop project only; `CTX-E5` is a phone case. The photo cases build their pictures with the image library of the API (`apps/api/node_modules/sharp`).
 - **API-level cases** (most M2 edge and negative cases) use `support/m2.mjs`: a session made in the database and operations signed with that session's device key, sent through `/sync/push` exactly as the web client sends them.
 - **Case IDs** in the titles (`F01-E9`, `LDR-N1`, …) match the test plan.
 

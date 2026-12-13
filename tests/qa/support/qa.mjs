@@ -19,7 +19,10 @@ export const YEAR = demo(3);
 export const compose = (...args) => execFileSync('docker',['compose',...args],{ encoding:'utf8',stdio:['ignore','pipe','pipe'] });
 const runner = readFileSync(new URL('./db-runner.mjs',import.meta.url));
 const token = () => randomBytes(32).toString('hex');
-const tag = () => randomBytes(3).toString('hex');
+// Six hex characters that never repeat within a run: a random start, then a counter. Purely random
+// tags collided about once in fifteen full runs (two seeded accounts with the same e-mail address).
+let tagSeed = randomBytes(3).readUIntBE(0,3);
+const tag = () => (tagSeed = (tagSeed + 1) % 0x1000000).toString(16).padStart(6,'0');
 let schoolCount = 0;
 let classCount = 0;
 

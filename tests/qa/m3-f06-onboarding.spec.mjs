@@ -1,6 +1,7 @@
 // F06 — the coordinator sets a fresh school up from CSV files (S15), review round 1 of M3.
 // Cases are numbered as in the QA test plan.
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { test,expect,seedTeacher,authenticator,staffSignIn,setupLink,sql,one,scan,expectNoSideScroll,mailFor,
   parentOrigin,YEAR } from './support/qa.mjs';
 import { apiSession,call,today,shiftDate,termOf } from './support/m2.mjs';
@@ -195,8 +196,11 @@ test.describe('F06 school setup from CSV',() => {
     const who = apiSession(data.coordinator);
     const scope = scopeOf(data);
     await upload(request,who,scope,'classes','label,grade,shift\nV-91,5,A');
-    const result = await upload(request,who,scope,'pupils','first,last,class,roll,job,birth_date\nМарко,Јовановић,V-91,7,0123456789ABCDEF,\nМарко,Јовановић,V-91,8,,2015-03-04');
-    expect(result.body.rows).toMatchObject([{line:2,action:'create',values:{job:'0123456789ABCDEF'}},
+    // A JOB is unique in the whole register, so a fixed one passes only once per database
+    // (the second viewport of the same run, or a repeated run, used to fail here).
+    const pupilJob = randomUUID().replaceAll('-','').slice(0,16).toUpperCase();
+    const result = await upload(request,who,scope,'pupils','first,last,class,roll,job,birth_date\nМарко,Јовановић,V-91,7,' + pupilJob + ',\nМарко,Јовановић,V-91,8,,2015-03-04');
+    expect(result.body.rows).toMatchObject([{line:2,action:'create',values:{job:pupilJob}},
       {line:3,action:'create',values:{birth_date:'2015-03-04'}}]);
     const guardian=await upload(request,who,scope,'guardians',
       'first,last,class,email,birth_date\nМарко,Јовановић,V-91,qa-r@example.invalid,2015-03-04');
