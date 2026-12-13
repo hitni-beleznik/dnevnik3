@@ -411,7 +411,7 @@ test.describe('F06 school setup from CSV',() => {
       .toEqual(['subject_unavailable','teacher_unavailable','group_unavailable']);
     expect(await errors('timetable','class,subject,teacher,group,weekday,period,shift,room,from,to\nV-91,МАТ,' + data.email + ',,1,1,A,,' + year.starts_on + ','))
       .toEqual(['assignment_unavailable']);
-    expect(await errors('subjects','code\nXXX\nMAT')).toEqual(['codebook_code','unchanged']);
+    expect(await errors('subjects','code\nXXX\nMAT')).toEqual(['codebook_code','update']);
     expect(await errors('calendar','date,kind,weekday\n' + shiftDate(year.ends_on,1) + ',holiday,\n' + today() + ',saturday_as,\n2026-02-30,holiday,'))
       .toEqual(['register_rule','register_rule','invalid_input']);
     expect(await errors('staff','first,last,email,workload\nА,Б,није-адреса,50\nА,Б,qa-w@example.invalid,101\nДруго,Име,' + data.email + ',50'))

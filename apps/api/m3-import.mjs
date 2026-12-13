@@ -203,12 +203,14 @@ function batchRecord(kind,input,refs) {
         const existing=unique(matches,'class_unavailable');
         if (existing.grade_level!==input.grade || existing.shift!==input.shift) bad('record_conflict');
         if (input.profile&&input.profile!==existing.profile) {
+          if (existing.profilePending) bad('record_conflict');
           existing.profile=input.profile;
-          return {...input,label:existing.label};
+          existing.profilePending=true;
+          return {...input,label:existing.label,action:'update'};
         }
         return;
       }
-      refs.rooms.push({label:input.label,grade_level:input.grade,shift:input.shift,profile:input.profile});
+      refs.rooms.push({label:input.label,grade_level:input.grade,shift:input.shift,profile:input.profile,profilePending:true});
       return input;
     }
     case 'subjects': {
@@ -217,6 +219,10 @@ function batchRecord(kind,input,refs) {
       const existing=refs.subjects.find(row=>row.name===item.name || row.codebook_code===item.code);
       if (existing?.codebook_code) return;
       const subject={...item,short:item.short??item.code,short_name:item.short??item.code,codebook_code:item.code};
+      if (existing) {
+        existing.codebook_code=item.code;
+        return {...subject,action:'update'};
+      }
       refs.subjects.push(subject);
       return subject;
     }
@@ -247,7 +253,7 @@ async function applyBatch(client,{school,year},kind,records,refs) {
   for (const {row,input} of records) {
     try {
       const item=batchRecord(kind,input,refs);
-      row.action=item?'create':'unchanged';
+      row.action=item?.action??(item?'create':'unchanged');
       if (item) pending.push({item,row});
     } catch (error) {
       row.error=rowError(error);
