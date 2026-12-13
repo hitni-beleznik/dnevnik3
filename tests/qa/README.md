@@ -1,6 +1,6 @@
 # QA suite
 
-End-to-end cases for the M1 and M2 flows, written by a tester from a different vendor than the author. One spec per flow:
+End-to-end cases for the M1, M2 and M3 flows, written by a tester from a different vendor than the author. One spec per flow:
 
 | spec | flow |
 | --- | --- |
@@ -20,6 +20,13 @@ End-to-end cases for the M1 and M2 flows, written by a tester from a different v
 | `m2-s21-s39-s40.spec.mjs` | S21 descriptive assessment, S39 messages and quiet hours, S08 activities, S40 homework |
 | `m2-shared-passkey.spec.mjs` | SHC shared-computer mode and PKN passkey naming |
 | `m2-visual.spec.mjs` | VIS every M2 screen in both scripts with a class of 30 pupils and 12 subjects; pictures and measurements in `test-results/qa/m2-visual/` |
+| `m3-access.spec.mjs`, `m3-school.spec.mjs`, `m3-visual.spec.mjs` | M3 cases written by the author (school office routes, CSV with one row per file, rollback happy path, security key, TOTP, dashboard on an empty school, screenshots) |
+| `m3-f06-onboarding.spec.mjs` | F06 school setup from CSV: the ten files through the screen, repeat in the other script, real file sizes, namesakes, code pages, invitations, limits, roles |
+| `m3-f16-rollback.spec.mjs` | F16 rollback of a compromised session: two-person rule, closed term, later changes, what cannot be rolled back; audit screen, filters and CSV |
+| `m3-calendar-timetable.spec.mjs` | CAL school calendar and the term closing window, TT timetable editor and publication, GRP groups with membership by date |
+| `m3-director-support-inspection.spec.mjs` | F14 director dashboard with a 500-pupil benchmark, F09 change-request queue, PED support-service notes, INS inspection remarks, NAV office navigation |
+| `m3-keys-totp-recovery.spec.mjs` | KEY security-key issuing, TOTP emergency sign-in, REC lost-device recovery from the staff register |
+| `m3-visual-sweep.spec.mjs` | VIS3 every M3 screen in both scripts with 30 pupils, 15 subjects, 40 teachers and a 37-letter surname; pictures and measurements in `<QA_OUTPUT>/m3-sweep/` |
 
 ## Run
 
@@ -40,6 +47,7 @@ The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`dnev
 - **Every case fails** on a console error, an uncaught page error or a 5xx response. A case that causes one on purpose (offline, stopped server, an expected 401) says so with `guard.allow(...)`.
 - **Every screen** gets an axe scan (`scan()` in `support/qa.mjs`), in the light and the dark colour scheme.
 - **Every case seeds its own school**, teacher, class and guardians through `support/qa.mjs` (synthetic data, written as the local demo administrator, the same way `tests/fixture.mjs` does). Cases can run alone and in any order.
+- **M3 cases** use `support/m3.mjs` on top of it (school-office calls, CSV upload with timing, roles, TOTP codes, the two-person rollback, the screen measurements of the sweep). `F06-E2` stops the staff API on purpose and starts it again; it runs on the desktop project only.
 - **API-level cases** (most M2 edge and negative cases) use `support/m2.mjs`: a session made in the database and operations signed with that session's device key, sent through `/sync/push` exactly as the web client sends them.
 - **Case IDs** in the titles (`F01-E9`, `LDR-N1`, …) match the test plan.
 
