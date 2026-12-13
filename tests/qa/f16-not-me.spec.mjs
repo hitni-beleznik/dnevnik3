@@ -249,6 +249,7 @@ test.describe('F16 „Нисам ја”',() => {
     page.once('dialog',dialog => dialog.accept());
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
+    await expect(page.getByText('Све пријаве су опозване. Затражите нову везу од координатора.',{exact:true})).toBeVisible();
     expect(state(data.teacher)).toMatchObject({ sessions:0,passkeys:0,incidents:1 });
   });
 
