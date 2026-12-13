@@ -2,7 +2,7 @@
 
 ## Пријава рањивости
 
-Ако пронађете безбедносни пропуст у Дневник3, пријавите га поверљиво на **[SECURITY KONTAKT]**. Немојте отварати јавни issue, pull request ни дискусију о пропусту пре него што буде исправљен.
+Ако пронађете безбедносни пропуст у Дневник3, пријавите га поверљиво на GitHub-у: **Security → Report a vulnerability** у репозиторијуму dnevnik3/dnevnik3. Немојте отварати јавни issue, pull request ни дискусију о пропусту пре него што буде исправљен.
 
 У пријаву унесите:
 
@@ -17,7 +17,7 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately to **[SECURITY KONTAKT]**. Do not open a public issue, pull request or discussion before a fix is available.
+Please report security issues privately on GitHub: **Security → Report a vulnerability** in the dnevnik3/dnevnik3 repository. Do not open a public issue, pull request or discussion before a fix is available.
 
 Include a description and impact, steps to reproduce (ideally on a local `docker compose` demo), the version or commit, and whether you would like to be credited. We acknowledge reports within 5 working days and ask that you hold disclosure until a fix ships or 90 days have passed, whichever comes first. Test only against your own local installation with synthetic data.
 
