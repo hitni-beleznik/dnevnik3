@@ -1,3 +1,5 @@
+import { body,noInput,params,query } from './routes.mjs';
+import { seal } from '../../packages/domain/deployment.mjs';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { readFile } from 'node:fs/promises';
@@ -37,12 +39,12 @@ async function roster(client, id, assignment) {
 }
 
 export function staffRoutes(app, prefix, { security }) {
-  const get = (path, handler) => app.get(prefix + path, req => security.run(req, client => handler(client,req)));
-  get('/home', async client => (await client.query(assignmentsSql)).rows);
-  get('/notifications', async client => (await client.query('select kind,created_at from notifications where user_id=app.current_user() order by created_at desc limit 30')).rows);
-  get('/classes/:id/roster', (client, request) => roster(client,uuid.parse(request.params.id),
+  const get = (path, schema,handler) => app.get(prefix + path, schema,req => security.run(req, client => handler(client,req)));
+  get('/home',noInput, async client => (await client.query(assignmentsSql)).rows);
+  get('/notifications',noInput, async client => (await client.query('select kind,created_at from notifications where user_id=app.current_user() order by created_at desc limit 30')).rows);
+  get('/classes/:id/roster',params(['id'],z.strictObject({ assignment:uuid.optional() })), (client, request) => roster(client,uuid.parse(request.params.id),
     uuid.optional().parse(request.query.assignment)));
-  get('/sync/pull', async (client, request) => {
+  get('/sync/pull',query(z.strictObject({ since:z.string().max(80).optional() })), async (client, request) => {
     const { since } = z.object({ since:z.string().max(80).optional() }).parse(request.query);
     const { rows: assignments } = await client.query(assignmentsSql);
     const rosters = [];
@@ -55,7 +57,7 @@ export function staffRoutes(app, prefix, { security }) {
     if (since === cursor) return { unchanged:true,cursor,user:identity.user };
     return { ...data,cursor,snapshot:true };
   });
-  get('/students/:id/card', async (client, request) => {
+  get('/students/:id/card',params(['id']), async (client, request) => {
     const id = uuid.parse(request.params.id);
     const { rows: [student] } = await client.query('select id,first_name,last_name from students where id=$1', [id]);
     if (!student) throw new Failure(404,'student_unavailable');
@@ -70,23 +72,25 @@ export function staffRoutes(app, prefix, { security }) {
     return { ...student,grades,absences };
   });
 
-  app.post(prefix + '/auth/passkey/setup-links', request => security.run(request, async client => {
-    const { user } = z.object({ user:uuid }).parse(request.body);
+  app.post(prefix + '/auth/passkey/setup-links',body(z.strictObject({ user:uuid,recover:z.boolean().default(false) })), request => security.run(request, async client => {
+    const { user,recover } = z.object({ user:uuid,recover:z.boolean().default(false) }).parse(request.body);
     const setup = randomToken();
-    await client.query('select app.issue_passkey_setup($1,$2)', [user,hash(setup)]);
+    await client.query('select app.issue_passkey_setup($1,$2,$3,$4)', [user,hash(setup),seal(setup),recover]);
     return { setup };
   }, { write:true }));
 
   // Provisioners supply a verified account and deliver this response to the intended guardian.
-  app.post(prefix + '/guardian-invites', request => security.run(request, async client => {
+  app.post(prefix + '/guardian-invites',body(z.strictObject({ school:uuid,student:uuid,email:z.email().max(200) })), request => security.run(request, async client => {
     const input = z.object({ school:uuid,student:uuid,email:z.email().max(200) }).parse(request.body);
     const invite = randomToken();
-    await client.query('select app.issue_guardian_invite($1,$2,$3,$4,$5)',
-      [input.school,input.student,input.email,'parent',hash(invite)]);
+    const digest = hash(invite);
+    const { rows:[{ id }] } = await client.query('select app.issue_guardian_invite($1,$2,$3,$4,$5) as id',
+      [input.school,input.student,input.email,'parent',digest]);
+    await client.query('select app.queue_guardian_email($1,$2,$3)',[id,digest,seal(invite)]);
     return { invite };
   }, { write: true }));
 
-  get('/justifications/:year/:id/health/:key', async (client, request) => {
+  get('/justifications/:year/:id/health/:key',params(['year','id','key']), async (client, request) => {
     const { year,id,key } = z.object({ year:uuid,id:uuid,key:uuid }).parse(request.params);
     const { rows: [{ ciphertext }] } = await client.query(
       'select app.justification_health_ciphertext($1,$2,$3) as ciphertext', [year,id,key]);

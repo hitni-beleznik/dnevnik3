@@ -1,3 +1,4 @@
+import { mailTasks } from './mail.mjs';
 import { run, Logger } from 'graphile-worker';
 import { createClient } from 'redis';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
@@ -8,6 +9,7 @@ import { pool } from '../api/db.mjs';
 import { approvedPushEndpoint } from '../api/parent.mjs';
 
 const db = pool(process.env.JOBS_DB, 4);
+const queueDb = pool(process.env.QUEUE_DB,1);
 const redis = createClient({ url:process.env.REDIS_URL });
 redis.on('error', () => console.error('worker_valkey_error'));
 await redis.connect();
@@ -85,17 +87,13 @@ async function notifications() {
     select d.* from app.deliverable_push() d where not exists (
       select from app.push_deliveries p where p.notification_id=d.id and p.endpoint_hash=sha256(convert_to(d.endpoint,'UTF8'))
     ) limit 100`);
-  const subjects = {
-    grade:'Нова оцена',absence:'Нови изостанак',login_alert:'Нова пријава',
-    transfer_guardian_disabled:'Проверите приступ старатеља',class_teacher_changed:'Промењен разредни старешина',
-  };
   for (const row of rows) {
     if (!approvedPushEndpoint(row.endpoint)) continue;
     let terminal = false;
     try {
       const request = webpush.generateRequestDetails(
         { endpoint:row.endpoint,keys:{ p256dh:row.p256dh,auth:row.auth } },
-        JSON.stringify({ id:row.id,title:subjects[row.kind] ?? 'Ново обавештење' }),
+        JSON.stringify({ id:row.id,type:row.kind }),
         { TTL:300,topic:row.id.replaceAll('-','') });
       const response = await fetch(request.endpoint, {
         method:request.method,headers:request.headers,body:request.body,
@@ -114,21 +112,42 @@ async function notifications() {
   }
 }
 
+async function deadLetter(connection,key,task,attempts) {
+  const result = await connection.query(`insert into jobs.jobs_dead_letter(key,task,attempts) values($1,$2,$3)
+    on conflict do nothing`,[key,task,attempts]);
+  if (result.rowCount) console.error(JSON.stringify({ event:'jobs_dead_letter',task,attempts }));
+}
+const tasks = {
+  signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()'),
+  mail:mailTasks(db,deadLetter),
+};
 const runner = await run({
   connectionString:process.env.QUEUE_DB,concurrency:2,pollInterval:1000,
-  logger:new Logger(() => (level, message) => {
-    if (level === 'error') console.error('graphile_worker_error',message.split('\n')[0]);
+  logger:new Logger(() => (level) => {
+    if (level === 'error') console.error('graphile_worker_error');
   }),
-  taskList:{ signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()') },
+  taskList:tasks,
 });
+let scheduling = false;
 async function enqueue() {
-  await Promise.all(['signatures','anchors','notifications','expire'].map(task =>
-    runner.addJob(task,{}, { jobKey:task,jobKeyMode:'preserve_run_at',maxAttempts:3 })));
+  if (scheduling) return;
+  scheduling = true;
+  try {
+    const { rows } = await queueDb.query(`
+      select id,task_identifier,attempts from graphile_worker.jobs
+      where attempts>=max_attempts and locked_at is null and key=any($1)`,[Object.keys(tasks)]);
+    for (const job of rows) {
+      await deadLetter(db,'worker:'+job.id,job.task_identifier,job.attempts);
+      await queueDb.query('select graphile_worker.complete_jobs($1::bigint[])',[[job.id]]);
+    }
+    await Promise.all(Object.keys(tasks).map(task =>
+      runner.addJob(task,{}, { jobKey:task,jobKeyMode:'unsafe_dedupe',maxAttempts:3 })));
+  } finally { scheduling = false; }
 }
 await enqueue();
 const ticker = setInterval(() => enqueue().catch(() => console.error('job_enqueue_failed')),3000);
 try { await runner.promise; } finally {
   clearInterval(ticker);
   await redis.quit();
-  await db.end();
+  await Promise.all([db.end(),queueDb.end()]);
 }

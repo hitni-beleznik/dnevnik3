@@ -1,5 +1,5 @@
 {
-  "name": "@dnevnik/sync",
+  "name": "@razrednik/sync",
   "private": true,
   "type": "module",
   "dependencies": {}

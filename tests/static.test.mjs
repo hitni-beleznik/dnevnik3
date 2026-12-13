@@ -8,7 +8,8 @@ import { requestPath, staticFile } from '../deploy/static.mjs';
 test('static paths accept ordinary assets and reject ambiguous path segments', () => {
   assert.equal(requestPath('/_next/static/font.woff2?v=1'), '/_next/static/font.woff2');
   assert.equal(requestPath('/%69ndex.html'), '/index.html');
-  for (const path of ['//asset.txt', '/section/../asset.txt', '/%2e/asset.txt', '/%2e%2e/asset.txt',
+  for (const path of ['//asset.txt', '/.//etc/passwd', '/%2e//etc/passwd', '/././/etc/passwd',
+    '/section/../asset.txt', '/%2e/asset.txt', '/%2e%2e/asset.txt',
     '/folder%2fasset.txt', '/folder%5casset.txt', '/%ZZ']) assert.equal(requestPath(path), null);
 });
 

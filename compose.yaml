@@ -1,7 +1,7 @@
-name: dnevnik-v2
+name: razrednik
 
 x-postgres: &postgres
-  image: dnevnik-v2-db
+  image: razrednik-db
   pull_policy: never
   command:
     - postgres
@@ -27,6 +27,10 @@ x-postgres: &postgres
     - wal_receiver_status_interval=2s
     - -c
     - wal_sender_timeout=10s
+    - -c
+    - archive_mode=on
+    - -c
+    - "archive_command=test -f /backups/wal/%f || (cp %p /backups/wal/%f.tmp && mv /backups/wal/%f.tmp /backups/wal/%f)"
   mem_limit: 512m
   networks: [data]
   healthcheck:
@@ -37,10 +41,12 @@ x-postgres: &postgres
 
 x-app: &app
   read_only: true
-  image: dnevnik-v2-app
+  image: razrednik-app
   pull_policy: never
   environment: &base
     PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    PARENT_ORIGIN: ${PARENT_ORIGIN:-http://parent.localhost:${WEB_PORT:-3000}}
+    MAIL_LINK_KEY: ${MAIL_LINK_KEY:-}
     REDIS_URL: redis://valkey:6379
     AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
     DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
@@ -63,6 +69,7 @@ services:
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     volumes:
       - primary:/var/lib/postgresql/data
+      - backups:/backups
       - .:/project:ro
       - ./deploy/init-primary.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
   pg-standby:
@@ -118,11 +125,13 @@ services:
       STANDBY_DB: postgres://api_parent:demo-parent@pgbouncer:6432/standby
   web:
     read_only: true
-    image: dnevnik-v2-app
+    image: razrednik-app
     pull_policy: never
     command: ["node", "deploy/web.mjs"]
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
     environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      PARENT_ORIGIN: ${PARENT_ORIGIN:-http://parent.localhost:${WEB_PORT:-3000}}
       DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
     depends_on: [api-staff, api-parent]
     networks: [front, ingress]
@@ -132,10 +141,22 @@ services:
     environment:
       <<: *base
       JOBS_DB: postgres://svc_jobs:demo-jobs@pgbouncer:6432/primary
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-razrednik@example.invalid}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURE: ${SMTP_SECURE:-0}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-0}
+      MAIL_PER_SCHOOL_HOUR: ${MAIL_PER_SCHOOL_HOUR:-60}
       QUEUE_DB: postgres://queue_worker:demo-queue@pg-primary/postgres
     volumes:
       - attestations:/attestations
     networks: [data, front, egress]
+  mailpit:
+    image: axllent/mailpit:v1.30.0
+    networks: [front, ingress]
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
   watchdog:
     <<: *app
     command: ["node", "apps/api/watchdog.mjs"]
@@ -145,6 +166,7 @@ services:
     networks: [data]
 volumes:
   primary:
+  backups:
   standby:
   health-keys:
   attestations:

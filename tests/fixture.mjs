@@ -21,7 +21,7 @@ async function seedInvite() {
     values($1,$2,$3,now(),$4,now()+interval '72 hours')`,[school,child,address,hash(invite)]);
   await db.query(`insert into app.passkey_setups(token_hash,user_id,expires_at) values($1,$2,now()+interval '72 hours')`,
     [hash(setup),teacher]);
-  return { setup,invite,parent,child,school,year };
+  return { setup,invite,parent,child,school,year,teacher };
 }
 
 async function makeSession(user,plane,activeMembership = true) {
@@ -75,6 +75,8 @@ try {
     const result = await (action==='invite' ? seedInvite() : seedIntegration());
     await db.query('commit');
     console.log(JSON.stringify(result));
+  } else if (action === 'coordinator-session') {
+    console.log(JSON.stringify(await makeSession(id(6),'staff')));
   } else if (action === 'details') {
     console.log(JSON.stringify(await details(value)));
   } else if (action === 'health-key') {
@@ -89,6 +91,67 @@ try {
     const { rows:[row] } = await db.query(`
       select key_id,octet_length(health_reason_ciphertext) as bytes
       from justification_requests where absence_id=$1`,[value]);
+    console.log(JSON.stringify(row));
+  } else if (action === 'recovery-fixture') {
+    const user = randomUUID();
+    await db.query("insert into users(id,first_name,last_name) values($1,'Петар','Пробни')",[user]);
+    await db.query("insert into app.verified_addresses(user_id,email) values($1,$2)",[user,user+'@example.invalid']);
+    await db.query("insert into memberships(school_id,user_id,role) values($1,$2,'teacher')",[school,user]);
+    await db.query('insert into webauthn_credentials(user_id,credential_id,public_key) values($1,$2,$3)',
+      [user,hash(user),hash(user)]);
+    console.log(JSON.stringify({ user,...await makeSession(user,'staff') }));
+  } else if (action === 'security-state') {
+    const { rows:[row] } = await db.query(`
+      select
+        (select count(*)::int from sessions where user_id=$1 and revoked_at is null) as live_sessions,
+        (select count(*)::int from webauthn_credentials where user_id=$1 and revoked_at is null) as live_passkeys,
+        (select count(*)::int from app.security_incidents where user_id=$1 and kind='recovery') as recoveries,
+        (select count(*)::int from app.security_incidents where user_id=$1 and kind='incident') as incidents,
+        (select count(*)::int from audit_log where table_name='security_incidents' and payload->1->>'user_id'=$1::text) as audit,
+        (select count(*)::int from notifications n join app.security_incidents i on n.dedupe_key='incident:'||i.id
+          where i.user_id=$1 and n.user_id=any($2::uuid[])) as recipients`,[value,[id(6),id(8)]]);
+    console.log(JSON.stringify(row));
+  } else if (action === 'mail-quota') {
+    await db.query('begin');
+    await db.query(`insert into jobs.mail_quota values($1,now(),10000)
+      on conflict(school_id) do update set count=excluded.count,started_at=excluded.started_at`,[school]);
+    const { rows:[other] } = await db.query("insert into schools(region_id,name) values($1,'Друга демо школа') returning id",[id(1)]);
+    await db.query(`insert into jobs.mail_outbox(school_id,recipient,kind,dedupe,attempts) values
+      ($1,'held@example.invalid','login','verify-held',0),
+      ($2,'separate@example.invalid','login','verify-other',0),
+      ($2,'invalid','login','verify-failure',2)`,[school,other.id]);
+    await db.query('commit');
+    console.log('{}');
+  } else if (action === 'mail-state') {
+    const { rows:[row] } = await db.query(`
+      select
+        (select attempts=0 and sent_at is null from jobs.mail_outbox where dedupe='verify-held') as held,
+        (select sent_at is not null from jobs.mail_outbox where dedupe='verify-other') as sent,
+        (select count(*)::int from jobs.jobs_dead_letter where task='mail' and attempts=3) as dead`);
+    console.log(JSON.stringify(row));
+  } else if (action === 'digest') {
+    await db.query(`insert into notifications(school_id,user_id,student_id,kind,dedupe_key,created_at)
+      values($1,$2,$3,'grade','verify-digest',now()-interval '1 day')`,[school,value,child]);
+    console.log('{}');
+  } else if (action === 'parent-data') {
+    const { rows:[thread] } = await db.query(
+      'insert into message_threads(school_id,student_id,staff_user_id,parent_user_id) values($1,$2,$3,$4) returning id',
+      [school,child,teacher,value]);
+    await db.query("insert into messages(school_id,thread_id,sender_id,body) values($1,$2,$3,'Синтетичка порука')",
+      [school,thread.id,value]);
+    await db.query("insert into push_subscriptions(user_id,endpoint,p256dh,auth) values($1,'https://fcm.googleapis.com/synthetic','p','a')",[value]);
+    console.log('{}');
+  } else if (action === 'parent-state') {
+    const { rows:[row] } = await db.query(`
+      select (select count(*)::int from guardians where user_id=$1) as guardians,
+        (select count(*)::int from devices where user_id=$1) as devices,
+        (select count(*)::int from sessions where user_id=$1) as sessions,
+        (select count(*)::int from push_subscriptions where user_id=$1) as push,
+        (select count(*)::int from messages where sender_id=$1) as messages,
+        (select count(*)::int from students where id=$2) as pupils`,[value,child]);
+    console.log(JSON.stringify(row));
+  } else if (action === 'receipt-note') {
+    const { rows:[row] } = await db.query("select payload->>'note' as note from sync_envelopes where op_id=$1",[value]);
     console.log(JSON.stringify(row));
   } else if (action === 'write-load') {
     for (let i=0;i<100;i++) {

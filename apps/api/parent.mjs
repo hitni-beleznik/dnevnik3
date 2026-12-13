@@ -1,3 +1,4 @@
+import { body,noInput,params } from './routes.mjs';
 import { z } from 'zod';
 import { uuid } from '../../packages/domain/write.mjs';
 import { Failure } from './request.mjs';
@@ -12,12 +13,38 @@ export function approvedPushEndpoint(value, test = process.env.DEMO_TEST_PUSH ==
     || url.hostname.endsWith('.push.apple.com'));
 }
 
-export function parentRoutes(app, prefix, { security, redis }) {
-  const read = (path, handler) => app.get(prefix + path, (request, reply) => security.run(request, async client => {
+const preferences = z.strictObject({ email_mode:z.enum(['off','instant','daily']), push_enabled:z.boolean() });
+const subscription = z.strictObject({ endpoint:z.url().max(2048),keys:z.strictObject({
+  p256dh:z.base64url().length(87),auth:z.base64url().length(22),
+}) });
+const justification = z.strictObject({ school:uuid,year:uuid,absence:uuid,
+  reason:z.enum(['medical','family','school_activity','other']).optional(),
+  healthDetail:z.string().trim().min(1).max(8192).optional(),
+}).refine(info => info.reason || info.healthDetail);
+
+export function pushRoutes(app,prefix,{ security,redis }) {
+  app.get(prefix+'/push-key',noInput,request=>security.run(request,async () => {
+    const keys = JSON.parse(await redis.get('push:vapid'));
+    if (!keys) throw new Failure(503,'push_unavailable');
+    return { publicKey:keys.publicKey };
+  }));
+  app.post(prefix+'/push-subscriptions',body(subscription),request=>security.run(request,async client => {
+    const input = request.body;
+    if (!approvedPushEndpoint(input.endpoint)) throw new Failure(422,'push_endpoint_unavailable');
+    await client.query(`insert into push_subscriptions(user_id,endpoint,p256dh,auth)
+      values(app.current_user(),$1,$2,$3)
+      on conflict(endpoint) do update set p256dh=excluded.p256dh,auth=excluded.auth`,
+      [input.endpoint,input.keys.p256dh,input.keys.auth]);
+    return { subscribed:true };
+  },{ write:true }));
+}
+
+export function parentRoutes(app, prefix, { security }) {
+  const read = (path, schema,handler) => app.get(prefix + path,schema, (request, reply) => security.run(request, async client => {
     reply.header('x-data-source','standby');
     return handler(client,request);
   }));
-  const write = (method,path,handler) => app.route({ method, url: prefix + path,
+  const write = (method,path,schema,handler) => app.route({ method, url: prefix + path, ...body(schema),
     handler: request => security.run(request, client => handler(client,request), { write:true }) });
 
   async function child(client, request) {
@@ -26,48 +53,29 @@ export function parentRoutes(app, prefix, { security, redis }) {
     if (!rowCount) throw new Failure(404,'child_unavailable');
     return id;
   }
-  read('/children', async client => (await client.query('select * from parent_students order by last_name,first_name')).rows);
-  read('/children/:id/grades', async (client,request) => (await client.query(`
+  read('/children',noInput, async client => (await client.query('select * from parent_students order by last_name,first_name')).rows);
+  read('/children/:id/grades',params(['id']), async (client,request) => (await client.query(`
     select g.*,s.subject_name,s.average,s.grade_count from parent_grades g
     left join parent_subject_summary s using(school_id,school_year_id,class_id,student_id,subject_id)
     where g.student_id=$1 order by g.graded_on desc,g.id desc`,[await child(client,request)])).rows);
-  read('/children/:id/absences', async (client,request) => (await client.query(
+  read('/children/:id/absences',params(['id']), async (client,request) => (await client.query(
     'select * from parent_absences where student_id=$1 order by lesson_date desc,period_no',[await child(client,request)])).rows);
-  read('/notifications', async client => (await client.query('select * from parent_notifications order by created_at desc limit 30')).rows);
-  read('/notification-prefs', async client => {
+  read('/notifications',noInput, async client => (await client.query('select * from parent_notifications order by created_at desc limit 30')).rows);
+  read('/notification-prefs',noInput, async client => {
     const { rows } = await client.query('select email_mode,push_enabled from notification_prefs where user_id=app.current_user()');
     return rows[0] ?? { email_mode:'off',push_enabled:true };
   });
 
-  write('PUT','/notification-prefs', async (client,request) => {
-    const prefs = z.object({ email_mode:z.enum(['off','instant','daily']), push_enabled:z.boolean() }).parse(request.body);
+  write('PUT','/notification-prefs',preferences, async (client,request) => {
+    const prefs = request.body;
     await client.query(`insert into notification_prefs(user_id,email_mode,push_enabled) values(app.current_user(),$1,$2)
       on conflict(user_id) do update set email_mode=excluded.email_mode,push_enabled=excluded.push_enabled`,
       [prefs.email_mode,prefs.push_enabled]);
     return prefs;
   });
-  read('/push-key', async () => {
-    const keys = JSON.parse(await redis.get('push:vapid'));
-    if (!keys) throw new Failure(503,'push_unavailable');
-    return { publicKey:keys.publicKey };
-  });
-  write('POST','/push-subscriptions', async (client,request) => {
-    const input = z.object({ endpoint:z.url().max(2048),keys:z.object({
-      p256dh:z.base64url().length(87),auth:z.base64url().length(22),
-    }) }).parse(request.body);
-    if (!approvedPushEndpoint(input.endpoint)) throw new Failure(422,'push_endpoint_unavailable');
-    await client.query(`insert into push_subscriptions(user_id,endpoint,p256dh,auth)
-      values(app.current_user(),$1,$2,$3)
-      on conflict(endpoint) do update set p256dh=excluded.p256dh,auth=excluded.auth`,
-      [input.endpoint,input.keys.p256dh,input.keys.auth]);
-    return { subscribed:true };
-  });
 
-  write('POST','/justifications', async (client,request) => {
-    const input = z.object({ school:uuid,year:uuid,absence:uuid,
-      reason:z.enum(['medical','family','school_activity','other']).optional(),
-      healthDetail:z.string().trim().min(1).max(8192).optional(),
-    }).refine(info => info.reason || info.healthDetail).parse(request.body);
+  write('POST','/justifications',justification, async (client,request) => {
+    const input = request.body;
     let key = null;
     let ciphertext = null;
     if (input.healthDetail) {

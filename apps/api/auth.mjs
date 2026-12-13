@@ -1,3 +1,4 @@
+import { body,noInput } from './routes.mjs';
 import { generateAuthenticationOptions, generateRegistrationOptions,
   verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
@@ -15,6 +16,12 @@ const verifyInput = z.object({
   deviceProof: z.base64url().length(86),
   label: z.string().trim().min(1).max(80),
 });
+const optionsInput = z.strictObject({ link:token.optional(),invite:token.optional() });
+const assertionInput = verifyInput.extend({ invite:token.optional() });
+const sessionInput = z.strictObject({ mode:z.enum(['others','self','one']),id:uuid.optional() });
+const deviceInput = z.strictObject({ id:uuid });
+const grantInput = z.strictObject({ device:uuid,publicKey:publicKeyInput });
+const empty = body(z.strictObject({}).default({}));
 const signInFailed = () => new Failure(401, 'sign_in_failed');
 
 function deviceKey(bytes) {
@@ -32,8 +39,8 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
   const seconds = plane === 'staff' ? 8 * 3600 : 30 * 86400;
   const grantKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
-  app.post(prefix + '/auth/passkey/options', async request => {
-    const { link, invite } = z.object({ link: token.optional(), invite: token.optional() }).parse(request.body);
+  app.post(prefix + '/auth/passkey/options', body(optionsInput), async request => {
+    const { link, invite } = request.body;
     await security.rate(request, 'passkey_options', link || invite, 60);
     if ((link && plane !== 'staff') || (invite && plane !== 'parent') || (link && invite)) throw signInFailed();
     let user;
@@ -54,7 +61,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
     }
     const options = mode === 'registration'
       ? await generateRegistrationOptions({
-          rpID, rpName: 'Отворени регистар', userName: user, userDisplayName: 'Корисник регистра',
+          rpID, rpName: 'Разредник', userName: user, userDisplayName: 'Корисник регистра',
           userID: new TextEncoder().encode(user), attestationType: 'none',
           authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
           supportedAlgorithmIDs: [-7, -257],
@@ -70,8 +77,8 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
     return { attempt, mode, options };
   });
 
-  app.post(prefix + '/auth/passkey/verify', async (request, reply) => {
-    const input = verifyInput.extend({ invite: token.optional() }).parse(request.body);
+  app.post(prefix + '/auth/passkey/verify', body(assertionInput), async (request, reply) => {
+    const input = request.body;
     await security.rate(request, 'passkey_verify', input.response.id, 40);
     const record = JSON.parse(await redis.getDel('challenge:' + input.attempt));
     if (!record || record.plane !== plane || (input.invite ? hash(input.invite).toString('hex') : undefined) !== record.inviteHash) {
@@ -88,15 +95,20 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       let user = record.user;
       let registration;
       if (record.mode === 'registration') {
+        await client.query('select app.lock_account($1)',[user]);
         registration = await verifyRegistrationResponse({
           response: input.response, expectedChallenge: record.challenge,
           expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
         }).catch(() => { throw signInFailed(); });
         if (!registration.verified) throw signInFailed();
       } else {
+        const credentialId = Buffer.from(input.response.id,'base64url');
+        const { rows:[owner] } = await client.query('select user_id from webauthn_credentials where credential_id=$1',[credentialId]);
+        if (!owner) throw signInFailed();
+        await client.query('select app.lock_account($1)',[owner.user_id]);
         const { rows: [credential] } = await client.query(`
           select id,user_id,public_key,sign_count from webauthn_credentials
-          where credential_id=$1 and revoked_at is null for update`, [Buffer.from(input.response.id, 'base64url')]);
+          where credential_id=$1 and revoked_at is null for update`, [credentialId]);
         if (!credential || (user && user !== credential.user_id)) throw signInFailed();
         user = credential.user_id;
         const assertion = await verifyAuthenticationResponse({
@@ -146,14 +158,14 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       }
       await client.query('insert into login_events(user_id,device_id,method,status,ip_hash) values($1,$2,$3,$4,$5)',
         [user,input.device,'passkey','success',hash(request.ip)]);
-      if (!existing) await client.query('select app.queue_login_alert($1)', [session]);
+      if (plane === 'staff') await client.query('select app.queue_login_alert($1)', [session]);
       return { user, session, device: input.device, newDevice: !existing, expiresAt };
     });
     security.setCookie(reply, session, secret, seconds - 30);
     return result;
   });
 
-  app.get(prefix + '/me/sessions', request => security.run(request, async (client, [session]) => {
+  app.get(prefix + '/me/sessions', noInput, request => security.run(request, async (client, [session]) => {
     const { rows } = await client.query(`
       select s.id,s.device_id,d.label,s.created_at,s.expires_at,s.revoked_at,s.id=$1 as current
       from sessions s join devices d on d.id=s.device_id
@@ -162,15 +174,29 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
     return rows;
   }, { credential: true }));
 
-  app.get(prefix + '/me/devices', request => security.run(request, async (client, [session]) => {
+  app.get(prefix + '/me/devices', noInput, request => security.run(request, async (client, [session]) => {
     const { rows } = await client.query(`
       select d.id,d.label,d.created_at,d.revoked_at,d.id=s.device_id as current from devices d
       join sessions s on s.user_id=d.user_id where s.id=$1 order by d.created_at desc limit 100`, [session]);
     return rows;
   }, { credential: true }));
 
-  app.delete(prefix + '/me/sessions', (request, reply) => security.run(request, async (client, [session]) => {
-    const { mode, id } = z.object({ mode: z.enum(['others','self','one']), id: uuid.optional() }).parse(request.body);
+  app.post(prefix + '/me/security-incident', empty, async (request,reply) => {
+    await security.run(request, (client,keys) => client.query('select app.report_suspicious_login($1,$2,$3)',[...keys,plane]),
+      { credential:true,write:true });
+    security.setCookie(reply, null, null, 0);
+    return { revoked:true };
+  });
+
+  if (plane === 'parent') app.delete(prefix + '/me/account', empty, async (request,reply) => {
+    await security.run(request, (client,keys) => client.query('select app.remove_parent_account($1,$2)',keys),
+      { credential:true,write:true });
+    security.setCookie(reply, null, null, 0);
+    return { removed:true };
+  });
+
+  app.delete(prefix + '/me/sessions', body(sessionInput), (request, reply) => security.run(request, async (client, [session]) => {
+    const { mode, id } = request.body;
     if (mode === 'one' && !id) throw new Failure(400, 'invalid_input');
     await client.query(`
       update sessions set revoked_at=now() where user_id=(select user_id from sessions where id=$1)
@@ -180,16 +206,16 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
     return { revoked: true };
   }, { credential: true, write: true }));
 
-  app.delete(prefix + '/me/devices', request => security.run(request, async (client, [session]) => {
-    const { id } = z.object({ id: uuid }).parse(request.body);
+  app.delete(prefix + '/me/devices', body(deviceInput), request => security.run(request, async (client, [session]) => {
+    const { id } = request.body;
     await client.query(`
       update devices set revoked_at=now() where id=$2 and revoked_at is null
         and user_id=(select user_id from sessions where id=$1)`, [session,id]);
     return { revoked: true };
   }, { credential: true, write: true }));
 
-  if (plane === 'staff') app.post(prefix + '/devices', request => security.run(request, async (client, [session, secret]) => {
-    const input = z.object({ device: uuid, publicKey: publicKeyInput }).parse(request.body);
+  if (plane === 'staff') app.post(prefix + '/devices', body(grantInput), request => security.run(request, async (client, [session, secret]) => {
+    const input = request.body;
     const { rows: [device] } = await client.query(`
       select d.id,d.user_id from sessions s join devices d on d.id=s.device_id
       where s.id=$1 and d.id=$2 and d.public_key=$3 and d.revoked_at is null`,

@@ -1,3 +1,4 @@
+import { body,params } from './routes.mjs';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
 import { envelope, jsonbText, payload } from '../../packages/domain/write.mjs';
@@ -71,14 +72,24 @@ async function ingest(client, op, keys) {
     }
   };
 
+  async function transformed(message, clean, reason) {
+    const digest = createHash('sha256').update(message).digest();
+    const { rows:[row] } = await client.query(`
+      select status,conflict_reason as reason from app.ingest_transformed_sync_frame($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [...params.slice(0,5),der,params[5],...keys,digest,JSON.stringify(clean),reason]);
+    return row;
+  }
+
   let receipt;
   await client.query('SAVEPOINT ingest_operation');
   try {
     let invalidEncoding = false;
+    let hasControls = false;
     JSON.stringify(op.payload, (key,value) => {
       if (!jsonbText.safeParse(key).success || (typeof value === 'string' && !jsonbText.safeParse(value).success)) {
         invalidEncoding = true;
       }
+      if (/\p{Cc}/u.test(key) || (typeof value === 'string' && /\p{Cc}/u.test(value))) hasControls = true;
       return value;
     });
     try {
@@ -87,10 +98,18 @@ async function ingest(client, op, keys) {
         select public_key,app.sync_signature_message($1,$2,$3,$4,$5,$6,$7) as message
         from devices where id=$4 and revoked_at is null`,params);
       verifyFrame(material,material?.message);
-      const { rows } = await client.query(`
-        select status,conflict_reason as reason from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [...params.slice(0,5),der,params[6],params[5],...keys]);
-      [receipt] = rows;
+      const priorRaw = hasControls && (await client.query(
+        'select 1 from sync_envelopes where school_year_id=$1 and op_id=$2 and payload=$3',
+        [op.year,op.id,params[6]])).rowCount;
+      if (hasControls && !priorRaw) {
+        receipt = await transformed(material.message,validated.success ? validated.data : {},
+          validated.success ? null : 'invalid_operation');
+      } else {
+        const { rows } = await client.query(`
+          select status,conflict_reason as reason from app.ingest_sync_envelope($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [...params.slice(0,5),der,params[6],params[5],...keys]);
+        [receipt] = rows;
+      }
     } catch (error) {
       if (!invalidEncoding && !['22P05','22021'].includes(error.code)) throw error;
       await client.query('ROLLBACK TO SAVEPOINT ingest_operation');
@@ -99,11 +118,7 @@ async function ingest(client, op, keys) {
       try { message = Buffer.from(signatureMessage(op)); }
       catch { throw new Failure(401,'invalid_signature'); }
       verifyFrame(device,message);
-      const digest = createHash('sha256').update(message).digest();
-      const { rows } = await client.query(`
-        select status,conflict_reason as reason from app.reject_invalid_sync_frame($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [...params.slice(0,5),der,params[5],...keys,digest]);
-      [receipt] = rows;
+      receipt = await transformed(message,{},'invalid_operation_encoding');
     }
   } catch (error) {
     if (error.code === '23514') throw new Failure(409,'sequence_or_year');
@@ -156,14 +171,14 @@ export function syncRoutes(app, prefix, { security, db }) {
     }
   }
 
-  app.post(prefix + '/sync/push', request => push(request,
-    z.object({ operations: z.array(envelope).min(1).max(25) }).parse(request.body).operations));
-  app.post(prefix + '/lessons', request => push(request, [envelope.parse(request.body)], 'lesson'));
-  app.post(prefix + '/grades', request => push(request, [envelope.parse(request.body)], 'grade'));
-  app.post(prefix + '/change-requests', request => push(request,[envelope.parse(request.body)],'change_request'));
+  app.post(prefix + '/sync/push',body(z.strictObject({ operations:z.array(envelope).min(1).max(25) })),
+    request => push(request,request.body.operations));
+  app.post(prefix + '/lessons',body(envelope), request => push(request, [envelope.parse(request.body)], 'lesson'));
+  app.post(prefix + '/grades',body(envelope), request => push(request, [envelope.parse(request.body)], 'grade'));
+  app.post(prefix + '/change-requests',body(envelope), request => push(request,[envelope.parse(request.body)],'change_request'));
   for (const [path,type,field] of [
     ['/councils/:id/close','council_close','council'],['/change-requests/:id/decide','change_decision','request'],
-  ]) app.post(prefix + path,request => {
+  ]) app.post(prefix + path,{ schema:{ ...params(['id']).schema,body:envelope } },request => {
     const op = envelope.parse(request.body);
     if (op.payload[field] !== request.params.id) throw new Failure(400,'operation_path_mismatch');
     return push(request,[op],type);

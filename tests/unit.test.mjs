@@ -55,3 +55,21 @@ test('omitted optional fields have the same signature bytes before and after JSO
   const operation = { school:'s',year:'y',id:'o',device:'d',seq:7,time:42,payload:{ value:4,note:undefined } };
   assert.equal(signatureMessage(operation),signatureMessage(JSON.parse(JSON.stringify(operation))));
 });
+
+test('operation text is cleaned before a client can sign it', () => {
+  const operation = { type:'lesson',assignment:'60000000-0000-4000-8000-000000000001',
+    date:'2026-12-14',period:1,block:false,absences:[],topic:'  Увод'+String.fromCharCode(0,7)+'  ' };
+  assert.equal(payload.parse(operation).topic,'Увод');
+  assert.equal(payload.safeParse({ ...operation,topic:String.fromCharCode(0) }).success,false);
+});
+
+test('API registration fails when an input schema is missing', async () => {
+  const { default:Fastify } = await import('../apps/api/node_modules/fastify/fastify.js');
+  const { enforceRouteSchemas,noInput } = await import('../apps/api/routes.mjs');
+  const app = Fastify({ exposeHeadRoutes:false });
+  enforceRouteSchemas(app);
+  app.get('/readyz',noInput,()=>({ ok:true }));
+  assert.throws(()=>app.post('/missing',()=>({ ok:true })),/Missing input schema/);
+  assert.throws(()=>app.get('/:id',noInput,()=>({ ok:true })),/Missing input schema/);
+  await app.close();
+});

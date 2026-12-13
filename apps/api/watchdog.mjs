@@ -9,7 +9,9 @@ async function scan(db) {
     from pg_stat_activity a
     where a.backend_type='client backend' and a.usename=any($1)
       and ((a.state like 'idle in transaction%' and clock_timestamp()-a.state_change>interval '30 seconds')
-        or (clock_timestamp()-a.xact_start>interval '45 seconds'
+        or (clock_timestamp()-a.xact_start > case a.usename
+          when 'svc_sync' then interval '60 seconds' when 'svc_jobs' then interval '120 seconds'
+          else interval '45 seconds' end
           and exists(select from pg_locks l where l.pid=a.pid and l.granted)))`, [roles]);
   if (rows.some(row => row.terminated)) console.warn('runtime_transaction_terminated');
 }

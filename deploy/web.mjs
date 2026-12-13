@@ -15,6 +15,12 @@ const csp = [
   "img-src 'self' data:", "font-src 'self'", "manifest-src 'self'", "worker-src 'self'",
   "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'", "object-src 'none'",
 ].join('; ');
+const staffOrigin = new URL(process.env.PUBLIC_ORIGIN || 'http://localhost:3000');
+const parentOrigin = new URL(process.env.PARENT_ORIGIN || staffOrigin);
+const splitHosts = staffOrigin.host !== parentOrigin.host;
+if (staffOrigin.protocol==='https:' && staffOrigin.hostname===parentOrigin.hostname) {
+  throw new Error('Configured HTTPS planes require separate hostnames');
+}
 const types = { js:'text/javascript',css:'text/css',html:'text/html; charset=utf-8',svg:'image/svg+xml',
   webmanifest:'application/manifest+json',png:'image/png',txt:'text/plain',woff2:'font/woff2',ico:'image/x-icon' };
 
@@ -49,8 +55,23 @@ createServer(async (req,res) => {
   const path = requestPath(req.url);
   if (!path) return res.writeHead(404).end();
   if (process.env.DEMO_TEST_PUSH === '1' && path.startsWith('/__test/push/')) return proxy(req,res,'push-sink',req.url);
-  if (path === '/api/v1' || path.startsWith('/api/v1/')) return proxy(req,res,'api-staff',req.url);
-  if (path === '/papi/v1' || path.startsWith('/papi/v1/')) return proxy(req,res,'api-parent',req.url);
+  const host = req.headers.host;
+  if (splitHosts && host===parentOrigin.host && path==='/' && req.method==='GET') {
+    const address = new URL(req.url,parentOrigin);
+    if (address.searchParams.get('plane')!=='parent') {
+      address.searchParams.set('plane','parent');
+      return res.writeHead(302,{ location:'/' + address.search,'cache-control':'no-store' }).end();
+    }
+  }
+  if (path === '/plane-config.json' && req.method === 'GET') {
+    res.writeHead(200,{ 'content-type':'application/json','cache-control':'no-store' });
+    return res.end(JSON.stringify({ staff:staffOrigin.origin,parent:parentOrigin.origin }));
+  }
+  for (const [prefix,plane,origin] of [['/api/v1','staff',staffOrigin],['/papi/v1','parent',parentOrigin]]) {
+    if (path !== prefix && !path.startsWith(prefix + '/')) continue;
+    if (splitHosts && host !== origin.host) return res.writeHead(404).end();
+    return proxy(req,res,'api-' + plane,req.url);
+  }
   if (!['GET','HEAD'].includes(req.method)) return res.writeHead(404).end();
   try {
     const file = path === '/' ? 'index.html' : path.slice(1);

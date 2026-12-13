@@ -1,5 +1,5 @@
 {
-  "name": "@dnevnik/api",
+  "name": "@razrednik/api",
   "private": true,
   "type": "module",
   "dependencies": {

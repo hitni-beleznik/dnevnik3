@@ -1,17 +1,19 @@
+import { enforceRouteSchemas,noInput } from './routes.mjs';
+import { planeOrigin } from '../../packages/domain/deployment.mjs';
 import { apiCsp, securityHeaders } from '../../packages/domain/headers.mjs';
 import Fastify from 'fastify';
 import { createClient } from 'redis';
 import { ZodError } from 'zod';
 import { authRoutes } from './auth.mjs';
 import { pool } from './db.mjs';
-import { parentRoutes } from './parent.mjs';
+import { parentRoutes,pushRoutes } from './parent.mjs';
 import { Failure, security as createSecurity } from './request.mjs';
 import { staffRoutes } from './staff.mjs';
 import { syncRoutes } from './sync.mjs';
 
 const plane = process.env.PLANE;
 if (!['staff','parent'].includes(plane)) throw new Error('PLANE must be staff or parent');
-const origin = new URL(process.env.PUBLIC_ORIGIN).origin;
+const origin = planeOrigin(plane);
 const prefix = plane === 'staff' ? '/api/v1' : '/papi/v1';
 const db = {
   auth:pool(process.env.AUTH_DB),
@@ -22,7 +24,14 @@ const redis = createClient({ url:process.env.REDIS_URL, disableOfflineQueue:true
 redis.on('error', () => console.error('rate_service_connection_error'));
 await redis.connect();
 
-const app = Fastify({ logger:false, bodyLimit:131072, trustProxy:1 });
+const app = Fastify({
+  logger:{ redact:[
+    'req.headers.cookie','req.headers.authorization','res.headers["set-cookie"]',
+    'req.body','res.body','token','invite','setup','email','first_name','last_name','healthDetail',
+  ] },
+  disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:131072,trustProxy:1,
+});
+enforceRouteSchemas(app);
 const security = createSecurity({ plane,redis,db,origin });
 const config = { plane,redis,db,origin,security };
 const counts = new Map();
@@ -50,18 +59,26 @@ app.setErrorHandler((error,request,reply) => {
   return reply.code(503).send({ error:'service_unavailable' });
 });
 app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error:'route_unavailable' }));
-app.get('/healthz', async () => ({ status:'ok',plane }));
-app.get('/readyz', async () => {
+app.get('/healthz', noInput, async () => ({ status:'ok',plane }));
+app.get('/readyz', noInput, async () => {
   await Promise.all(Object.values(db).map(connection => connection.query('select 1')));
   await redis.ping();
   if (db.standby) await security.standby(db.standby);
   return { status:'ready',plane };
 });
-app.get('/metrics', async (_request,reply) => reply.type('text/plain').send(
-  '# TYPE dnevnik_http_responses_total counter\n' +
-  [...counts].map(([status,count]) => 'dnevnik_http_responses_total{plane="' + plane + '",status="' + status + '"} ' + count).join('\n') + '\n'));
+app.get('/metrics',noInput,async (_request,reply) => {
+  const values = ['# TYPE razrednik_http_responses_total counter'];
+  for (const [status,count] of counts) values.push(`razrednik_http_responses_total{plane="${plane}",status="${status}"} ${count}`);
+  if (plane==='staff') {
+    const { rows } = await db.main.query('select * from app.dead_letter_counts()');
+    values.push('# TYPE razrednik_jobs_dead_letter_total counter');
+    for (const {task,total} of rows) values.push(`razrednik_jobs_dead_letter_total{task=${JSON.stringify(task)}} ${total}`);
+  }
+  return reply.type('text/plain').send(values.join('\n')+'\n');
+});
 
 authRoutes(app,prefix,config);
+pushRoutes(app,prefix,config);
 if (plane === 'staff') {
   staffRoutes(app,prefix,config);
   syncRoutes(app,prefix,config);

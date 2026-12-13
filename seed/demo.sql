@@ -11,11 +11,11 @@ values (app.demo_id(3), 'ДЕМО',current_date-180,current_date-30,current_date
 select app.create_year_partitions(app.demo_id(3));
 insert into users(id,first_name,last_name) values
   (app.demo_id(4),'Јована','Звездарић'),(app.demo_id(5),'Тања','Искрић'),
-  (app.demo_id(6),'Милан','Лугарић'),(app.demo_id(7),'Вида','Јутрић');
+  (app.demo_id(6),'Милан','Лугарић'),(app.demo_id(7),'Вида','Јутрић'),(app.demo_id(8),'Нина','Зорјанић');
 insert into memberships(school_id,user_id,role) values
   (app.demo_id(2),app.demo_id(4),'teacher'),(app.demo_id(2),app.demo_id(4),'class_teacher'),
-  (app.demo_id(2),app.demo_id(6),'coordinator'),(app.demo_id(2),app.demo_id(7),'teacher');
-insert into app.verified_addresses(user_id,email) values (app.demo_id(5),'roditelj@example.invalid');
+  (app.demo_id(2),app.demo_id(6),'coordinator'),(app.demo_id(2),app.demo_id(7),'teacher'),(app.demo_id(2),app.demo_id(8),'director');
+insert into app.verified_addresses(user_id,email) values (app.demo_id(5),'roditelj@example.invalid'),(app.demo_id(4),'nastavnik@example.invalid');
 insert into classes(id,school_id,school_year_id,grade_level,label,class_teacher_id,shift)
 select app.demo_id(10+i),app.demo_id(2),app.demo_id(3),i,
   (array['I','II','III','IV','V','VI','VII','VIII'])[i]||'-1',

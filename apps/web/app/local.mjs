@@ -1,3 +1,4 @@
+import { payload as writePayload } from '../../../packages/domain/write.mjs';
 import Dexie from 'dexie';
 import { v7 } from 'uuid';
 import { base64url,fromBase64url,sign,signatureMessage } from '../../../packages/sync/signature.mjs';
@@ -47,7 +48,7 @@ export async function queue(account,assignment,payload) {
     const seq = (await saved('seq:' + device.id) ?? 0) + 1;
     const op = {
       id:v7(),school:assignment.school,year:assignment.year,device:device.id,seq,
-      time:Math.floor(Date.now()/1000),payload,
+      time:Math.floor(Date.now()/1000),payload:writePayload.parse(payload),
     };
     op.signature = await Dexie.waitFor(sign(device.key,signatureMessage(op)));
     await db.outbox.add({ ...op,status:'pending',assignment:assignment.id });
