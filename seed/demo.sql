@@ -14,7 +14,19 @@ select app.create_year_partitions(app.demo_id(3));
 insert into users(id,first_name,last_name) values
   (app.demo_id(4),'Јована','Звездарић'),(app.demo_id(5),'Тања','Искрић'),
   (app.demo_id(6),'Милан','Лугарић'),(app.demo_id(7),'Вида','Јутрић'),(app.demo_id(8),'Нина','Зорјанић'),
-  (app.demo_id(9),'Лана','Лугарић');
+  (app.demo_id(9),'Лана','Лугарић'),(app.demo_id(2010),'Јелица','Саветић'),
+  (app.demo_id(2011),'Горан','Надзорић');
+insert into memberships(region_id,user_id,role) values(app.demo_id(1),app.demo_id(2011),'region');
+insert into memberships(school_id,user_id,role) values(app.demo_id(2),app.demo_id(2010),'pedagogue');
+insert into codebook_versions(codebook,version,published_on,entries)
+values ('subjects','demo-1',current_date,'[
+  {"code":"MAT","name":"Математика","short":"МАТ","numeric":true},
+  {"code":"SRP","name":"Српски језик","short":"СРП","numeric":true},
+  {"code":"PRI","name":"Природа и друштво","short":"ПИД","numeric":true},
+  {"code":"LIK","name":"Ликовна култура","short":"ЛИК","numeric":true},
+  {"code":"ENG","name":"Енглески језик","short":"ЕНГ","numeric":true},
+  {"code":"IZB","name":"Грађанско васпитање","short":"ГВ","numeric":false}
+]');
 insert into memberships(school_id,user_id,role) values
   (app.demo_id(2),app.demo_id(4),'teacher'),(app.demo_id(2),app.demo_id(4),'class_teacher'),
   (app.demo_id(2),app.demo_id(6),'coordinator'),(app.demo_id(2),app.demo_id(7),'teacher'),(app.demo_id(2),app.demo_id(7),'class_teacher'),(app.demo_id(2),app.demo_id(8),'director'),
@@ -65,7 +77,7 @@ language plpgsql set search_path=pg_catalog,public,app,pg_temp as $$
 declare
   account record;
 begin
-  for account in select * from (values (7,'first-grade'),(8,'director'),(9,'learner')) as u(id,label) loop
+  for account in select * from (values (7,'first-grade'),(8,'director'),(9,'learner'),(6,'coordinator'),(2010,'support'),(2011,'inspector')) as u(id,label) loop
     role_label := account.label;
     setup := encode(gen_random_bytes(32),'hex');
     insert into app.passkey_setups(token_hash,user_id,expires_at)

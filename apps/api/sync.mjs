@@ -46,6 +46,16 @@ async function apply(client, op, operation) {
     if (future) throw new Failure(422,'future_date');
   }
   if (await assignmentEntry(client,op,operation,assignment)) return;
+  if (['lesson_update','lesson_delete'].includes(operation.type)) {
+    const key=[op.school,op.year,operation.lesson,assignment.id];
+    const change=operation.type==='lesson_update'
+      ? await client.query(`update lessons set topic=$5 where (school_id,school_year_id,id,assignment_id)=($1,$2,$3,$4)
+          and deleted_at is null`,[...key,operation.topic])
+      : await client.query(`update lessons set deleted_at=statement_timestamp(),deleted_by=app.current_user()
+          where (school_id,school_year_id,id,assignment_id)=($1,$2,$3,$4) and deleted_at is null`,key);
+    if (!change.rowCount) throw new Failure(403,'lesson_change_denied');
+    return;
+  }
 
   if (operation.type === 'lesson') {
     if (assignment.shift && operation.shift && assignment.shift !== operation.shift) throw new Failure(422,'shift_unavailable');

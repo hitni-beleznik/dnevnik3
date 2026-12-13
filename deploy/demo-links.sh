@@ -12,11 +12,14 @@ if [[ -n $invite ]]; then
 else
   printf 'Родитељски позив је искоришћен. За исти налог употребите приступни кључ.\n'
 fi
-if [[ ${1:-} == --m2 ]]; then
+if [[ ${1:-} == --m2 || ${1:-} == --m3 ]]; then
   while IFS='|' read -r role link; do
     case "$role" in
       first-grade) printf 'Први разред: %s/#setup=%s\n' "$origin" "$link" ;;
       director) printf 'Директор:    %s/#setup=%s\n' "$origin" "$link" ;;
+      coordinator) printf "Координатор: %s/#setup=%s\n" "$origin" "$link" ;;
+      support) printf "Стручна служба: %s/#setup=%s\n" "$origin" "$link" ;;
+      inspector) printf "Просветни саветник: %s/#setup=%s\n" "$origin" "$link" ;;
       learner) printf 'Ученик:      %s/?plane=parent#setup=%s\n' "$parent_origin" "$link" ;;
     esac
   done < <(docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -At -U postgres \

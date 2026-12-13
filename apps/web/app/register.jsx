@@ -3,7 +3,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { liveQuery } from 'dexie';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { api,bindStaffSession,currentPush,disablePush,login,renewGrant,sharedWrite,subscribeToPush,sync } from './client.mjs';
+import { fallbackLogin,api,bindStaffSession,currentPush,disablePush,login,renewGrant,sharedWrite,subscribeToPush,sync } from './client.mjs';
 import { db,forgetAccount,operations,queue,save,saved } from './local.mjs';
 import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
@@ -14,6 +14,9 @@ import { FamilyRecords } from './m2-family.jsx';
 import { ClassReport,Homework,LessonLog,Tests } from './m2-lessons.jsx';
 import { Activities,Assessments,Council,GradeHistory,TermGrades } from './m2-marks.jsx';
 import { Messages,QuietHours } from './m2-shared.jsx';
+import { FallbackForm,FallbackSetup } from './m3-totp.jsx';
+import { ClassOffice,Consultations,ChildNotifications } from './m3-class.jsx';
+import { SchoolOffice } from './m3-office.jsx';
 
 const identity = text => text;
 function councilError(reason) {
@@ -56,8 +59,10 @@ export default function Register() {
   const [ready,setReady] = useState(false);
   const [account,setActiveAccount] = useState();
   const activeAccount = useRef();
+  const signingOut = useRef(false);
   const setAccount = useCallback(next => {
     activeAccount.current = next;
+    bindStaffSession(next?.session);
     setActiveAccount(next);
   },[]);
   const [snapshot,setSnapshot] = useState();
@@ -141,7 +146,6 @@ export default function Register() {
 
   useEffect(() => {
     if (plane !== 'staff') return;
-    bindStaffSession(account?.session);
     if (!account || account.shared) return;
     const subscription = liveQuery(() => saved('account:staff')).subscribe({
       next(current) {
@@ -158,7 +162,7 @@ export default function Register() {
   },[account,plane]);
 
   const refresh = useCallback(async () => {
-    if (!account || plane !== 'staff' || syncFlight.current) return;
+    if (!account || plane !== 'staff' || syncFlight.current || signingOut.current) return;
     if (!navigator.onLine) { setOffline(true); return; }
     syncFlight.current = true;
     try {
@@ -241,11 +245,11 @@ export default function Register() {
     } catch { setMessage('Писмо за е-пошту није сачувано. Покушајте поново.'); }
   }
 
-  async function signIn() {
+  async function signIn(fallback,code) {
     setBusy(true);
     setMessage('');
     try {
-      const current = await login(plane,(plane === 'staff' || learnerSetup) && link ? link : undefined,
+      const current = fallback ? await fallbackLogin(fallback,code) : await login(plane,(plane === 'staff' || learnerSetup) && link ? link : undefined,
         plane === 'parent' && !learnerSetup && link ? link : undefined,shared);
       setLink('');
       navigate({ view:location.hash==='#security'?'security':'home' },{ replace:true,reset:true });
@@ -316,15 +320,18 @@ export default function Register() {
   },[account,plane,studentId,outbox.filter(op=>op.status==='applied').length,savedEntry]);
 
   async function logout() {
+    if (signingOut.current) return;
+    signingOut.current = true;
     try {
       await api(plane,'/me/sessions',{ method:'DELETE',body:{ mode:'self' } });
-      if (!account.shared) await forgetAccount(plane,account.session);
       setAccount(undefined);
+      if (!account.shared) await forgetAccount(plane,account.session);
       setSnapshot(undefined);
       setOutbox([]);
       setMessage('');
       goHome();
     } catch { setMessage('Одјава није успела. Покушајте када се веза врати.'); }
+    finally { signingOut.current = false; }
   }
 
   const savedOp = outbox.find(op=>op.id===savedEntry) ??
@@ -375,7 +382,8 @@ export default function Register() {
           <label className="check"><input type="checkbox" checked={shared} onChange={event=>setShared(event.target.checked)}/>{t('Дељени рачунар')}</label>
           {shared && <><p className="muted">{t('Пријава траје до два сата. После десет минута без активности бићете одјављени.')}</p>
             {link && <p>{t('За нови приступни кључ користите телефон или безбедносни кључ.')}</p>}</>}
-          <button className="primary" disabled={busy} onClick={signIn}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Пријави ме')}</button>
+          <button className="primary" disabled={busy} onClick={()=>signIn()}><KeyRound size={18}/>{t(busy?'Пријава је у току…':'Пријави ме')}</button>
+          {plane==='staff'&&!link&&<FallbackForm t={t} busy={busy} onSignIn={signIn}/>}
           <details><summary>{t('Телефон без Google услуга')}</summary>
             <p>{t('У подешавањима телефона изаберите управљач приступним кључевима, на пример Proton Pass. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
           </details>
@@ -403,6 +411,9 @@ export default function Register() {
                 setOutbox(await operations(account.device));
               }
             }}/> :
+            (view==='office'||view.startsWith('office-')) ? <SchoolOffice t={t} view={view} navigate={navigate} onBack={homeBack}/> :
+            view==='consultations' ? <Consultations t={t} onBack={homeBack}/> :
+            assignment && view==='class-office' ? <ClassOffice {...screen}/> :
             view==='changes' ? <ChangeRequests {...screen}/> :
             view==='council-admin' ? <CouncilAdministration {...screen}/> :
             view==='discipline' ? <Discipline {...screen}/> :
@@ -420,7 +431,10 @@ export default function Register() {
               records={card?.activities??[]} onBack={cardBack}/> :
             assignment && student && view==='messages' ? <Messages t={t} plane={plane} student={student.id} onBack={cardBack}/> :
             view==='lesson' && assignment ? <Lesson t={t} entry={assignment} pupils={pupils} onBack={()=>back({ view:'home' })}
-              onSave={async payload => { if (await write(payload)) homeBack(); }}/> :
+              onMonitorSave={async pupils=>{
+                await api('staff','/class-office/monitors',{method:'POST',body:{class:assignment.class_id,pupils}});
+                await refresh();
+              }} onSave={async payload => { if (await write(payload)) homeBack(); }}/> :
             view==='roster' && assignment ? <Roster t={t} entry={assignment} pupils={pupils} onStudent={person=>navigate({ view:'student',selected,studentId:person.id })}
               onBack={()=>back({ view:'home' })}/> :
             view==='student' && assignment && student ? <>
@@ -437,7 +451,7 @@ export default function Register() {
               </div>
               <RecordsTabs t={t} grades={[...pendingStudentGrades,...(card?.grades ?? []).filter(row=>!row.deleted_at)]} absences={card?.absences ?? []}/>
               <GradeHistory {...screen} grades={card?.grades??[]}/>
-            </> : <Overview t={t} admin={snapshot.admin} assignments={snapshot.assignments} rosters={snapshot.rosters}
+            </> : <Overview t={t} admin={snapshot.admin} office={snapshot.office} assignments={snapshot.assignments} rosters={snapshot.rosters}
               onStaffView={next=>navigate({ view:next })}
               onSelect={(entry,next)=>navigate({ view:next,selected:entry.id })}/>
           }
@@ -572,6 +586,7 @@ function Security({ t,plane,account,onBack,logout,onClosed }) {
       {push.notice && <p role="status">{t(push.notice)}</p>}
       <button disabled={push.busy} onClick={push.toggle}>
         {t(push.on ? 'Искључи обавештења о пријави' : 'Укључи обавештења о пријави')}</button></section>}
+    {plane==='staff'&&!account.shared&&<FallbackSetup t={t}/>}
     <QuietHours t={t} plane={plane}/>
     {plane==='parent' && !account.learner && <section className="panel"><h2>{t('Родитељски налог')}</h2>
       <button className="danger" onClick={()=>closeAccess(false)}>{t('Уклони мој налог')}</button></section>}
@@ -690,6 +705,7 @@ function Parent({ t,account,route,navigate,back,onExpired }) {
           <button disabled={push.busy || emailBusy} onClick={push.toggle}>{t(push.on ? 'Искључи обавештења' : 'Укључи обавештења')}</button>
           <label className="check"><input type="checkbox" checked={prefs.email_mode==='daily'} disabled={emailBusy || push.busy}
             onChange={event => changeDigest(event.target.checked)}/>{t('Дневни преглед е-поштом')}</label>
+          <ChildNotifications key={child.id} t={t} child={child}/>
         </div></section>}
     </>}
   </>;

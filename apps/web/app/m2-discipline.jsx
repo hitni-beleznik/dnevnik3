@@ -1,4 +1,5 @@
 'use client';
+import { api } from './client.mjs';
 import { useState } from 'react';
 import { displayDate,name } from './components.jsx';
 import { Note,ResourceStatus,Screen,useResource } from './m2-shared.jsx';
@@ -94,7 +95,9 @@ function Buttons({ t,busy,cancel,label }) {
 export function ChangeRequests({ t,revision,write,onBack }) {
   const resource = useResource('staff','/change-requests',{ revision });
   const [busy,setBusy] = useState(false);
-  const status = { pending:'На чекању',forwarded:'Прослеђен',approved:'Одобрен',rejected:'Одбијен' };
+  const [confirm,setConfirm]=useState();
+  const [notice,setNotice]=useState('');
+  const status = { pending:'На чекању',forwarded:'Прослеђен',approved:'Одобрен',rejected:'Одбијен',expired:'Истекао',applied:'Примењен' };
   return <Screen t={t} title="Захтеви за измену" onBack={onBack}>
     <ResourceStatus t={t} resource={resource}/>
     <section className="panel">
@@ -104,7 +107,7 @@ export function ChangeRequests({ t,revision,write,onBack }) {
           <span className="badge accent">{t(status[row.status])}</span></div>
         <p>{t(row.reason)}</p>
         {row.own && row.status==='approved' && <p>{t('Отворите оцену у именику да бисте применили одобрење.')}</p>}
-        <div className="actions">{(row.own?[]:row.status==='pending' && row.coordinator?['forwarded']:
+        <div className="actions">{(row.own||row.can_expire?[]:row.status==='pending' && row.coordinator?['forwarded']:
           row.status==='forwarded' && row.director?['approved','rejected']:[]).map(decision=>
           <button key={decision} disabled={busy} onClick={async ()=>{
             setBusy(true);
@@ -112,8 +115,20 @@ export function ChangeRequests({ t,revision,write,onBack }) {
               await write({ type:'change_decision',request:row.id,status:decision },
                 { id:row.id,school:row.school_id,year:row.school_year_id });
             } finally { setBusy(false); }
-          }}>{t({ forwarded:'Проследи директору',approved:'Одобри',rejected:'Одбиј' }[decision])}</button>)}</div>
+          }}>{t({ forwarded:'Проследи директору',approved:'Одобри',rejected:'Одбиј' }[decision])}</button>)}
+          {row.can_expire&&(row.director||row.coordinator)&&<button disabled={busy} onClick={()=>setConfirm(row)}>{t('Затвори истекли захтев')}</button>}
+        </div>
       </li>)}</ul>
+      {confirm&&<div className="stack"><p>{t('Потврдите затварање истеклог захтева.')}</p>
+        <div className="actions"><button disabled={busy} onClick={async ()=>{
+          setBusy(true);
+          try {
+            await api('staff','/school-office/expire-request',{method:'POST',body:{id:confirm.id,school:confirm.school_id,year:confirm.school_year_id}});
+            setConfirm(undefined);resource.reload();
+          } catch {setNotice('Промена није сачувана. Покушајте поново.');} finally {setBusy(false);}
+        }}>{t('Потврди')}</button><button onClick={()=>setConfirm(undefined)}>{t('Одустани')}</button></div>
+      </div>}
+      {notice&&<p role="status">{t(notice)}</p>}
     </section>
   </Screen>;
 }

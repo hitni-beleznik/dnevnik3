@@ -24,7 +24,7 @@ const grantInput = z.strictObject({ device:uuid,publicKey:publicKeyInput });
 const empty = body(z.strictObject({}).default({}));
 const signInFailed = () => new Failure(401, 'sign_in_failed');
 
-function deviceKey(bytes) {
+export function deviceKey(bytes) {
   try {
     const key = createPublicKey({ key: bytes, format: 'der', type: 'spki' });
     if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails.namedCurve === 'prime256v1') return key;
@@ -40,23 +40,29 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
   const grantKeys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
   app.post(prefix + '/auth/passkey/options', body(optionsInput), async request => {
-    const { link, invite, shared } = request.body;
+    const { link, invite } = request.body;
+    let { shared } = request.body;
+    let hardware = false;
     await security.publicRate(request, 'passkey_options', link || invite, 60);
     if ((invite && plane !== 'parent') || (link && invite)) throw signInFailed();
     let user;
     let mode = 'authentication';
     if (link || invite) {
-      user = await transaction(db.auth, async client => {
+      const account = await transaction(db.auth, async client => {
         if (link) {
           const { rows } = await client.query(`
-            select l.user_id from app.passkey_setups l where token_hash=$1 and expires_at>now() and used_at is null
+            select l.user_id,l.hardware from app.passkey_setups l where token_hash=$1 and expires_at>now() and used_at is null
             and ($2='staff' or exists(select from memberships m where m.user_id=l.user_id and m.active and m.role='student'))`,
             [hash(link),plane]);
-          return rows[0]?.user_id;
+          return rows[0];
         }
-        const { rows } = await client.query('select app.guardian_invite_account($1) as user_id', [hash(invite)]);
-        return rows[0]?.user_id;
-      }, true);
+        const { rows } = await client.query('select coalesce(app.guardian_invite_account($1),app.claim_imported_guardian($1)) as user_id',
+          [hash(invite)]);
+        return rows[0];
+      }, !invite);
+      user = account?.user_id;
+      hardware = account?.hardware ?? false;
+      shared ||= hardware;
       if (!user) throw signInFailed();
       const { rowCount } = await db.auth.query('select id from webauthn_credentials where user_id=$1 and revoked_at is null limit 1', [user]);
       if (link || !rowCount) mode = 'registration';
@@ -72,7 +78,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
           supportedAlgorithmIDs: [-7, -257],
         })
       : await generateAuthenticationOptions({ rpID, userVerification: 'required' });
-    if (shared && mode === 'registration') options.hints = ['hybrid','security-key'];
+    if (shared && mode === 'registration') options.hints = hardware ? ['security-key'] : ['hybrid','security-key'];
     const attempt = randomUUID();
     await redis.set('challenge:' + attempt, JSON.stringify({
       plane, mode, user, shared, challenge: options.challenge,
@@ -80,7 +86,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
       // The exact token is sent again by its holder. Store only its digest.
       inviteHash: invite ? hash(invite).toString('hex') : undefined,
     }), { EX: 180 });
-    return { attempt, mode, options };
+    return { attempt, mode, options,...(hardware?{hardware:true}:{}) };
   });
 
   app.post(prefix + '/auth/passkey/verify', body(assertionInput), async (request, reply) => {
@@ -128,7 +134,7 @@ export function authRoutes(app, prefix, { security, plane, origin, redis, db }) 
         await client.query('update webauthn_credentials set sign_count=$1 where id=$2',
           [assertion.authenticationInfo.newCounter, credential.id]);
       }
-      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director'] : ['guardian','student'];
+      const roles = plane === 'staff' ? ['teacher','class_teacher','coordinator','secretary','pedagogue','director','region'] : ['guardian','student'];
       const { rows:memberships } = await client.query('select role from memberships where user_id=$1 and active and role=any($2::member_role[])',
         [user, roles]);
       if (!memberships.length && (plane !== 'parent' || !input.invite)) throw signInFailed();

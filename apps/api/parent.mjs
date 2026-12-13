@@ -77,13 +77,26 @@ export function parentRoutes(app, prefix, { security }) {
     const { rows:behaviour } = await client.query('select * from parent_behaviour where student_id=$1 order by term',args);
     const { rows:timetable } = await client.query('select * from parent_timetable where student_id=$1 order by weekday,period_no',args);
     const { rows:revising } = await client.query('select term from parent_revising_terms where student_id=$1 order by term',args);
-    return { work,finals,behaviour,timetable,revising:revising.map(row=>row.term) };
+    const { rows:consultations } = await client.query('select * from parent_consultations where student_id=$1 order by last_name,first_name',args);
+    return { work,finals,behaviour,timetable,consultations,revising:revising.map(row=>row.term) };
   });
   read('/children/:id/justifications',params(['id']),async (client,request) => (await client.query(`
     select j.absence_id,j.status from parent_justification_requests j join parent_absences a
       on (a.school_year_id,a.id)=(j.school_year_id,j.absence_id) where a.student_id=$1 order by j.created_at desc`,
     [await child(client,request)])).rows);
   read('/notifications',noInput, async client => (await client.query('select * from parent_notifications order by created_at desc limit 30')).rows);
+  read('/children/:id/notification-prefs',params(['id']),async (client,request)=>
+    (await client.query('select kind,push_enabled,digest_enabled from child_notification_prefs where student_id=$1',
+      [await child(client,request)])).rows);
+  write('PUT','/child-notification-prefs',z.strictObject({
+    student:uuid,kind:z.enum(['grade','absence','message','test_scheduled','final_grade','term_results_revising']),
+    push_enabled:z.boolean(),digest_enabled:z.boolean(),
+  }),async (client,{body:input})=>{
+    await client.query(`insert into child_notification_prefs(student_id,kind,push_enabled,digest_enabled) values($1,$2,$3,$4)
+      on conflict(user_id,student_id,kind) do update set push_enabled=excluded.push_enabled,digest_enabled=excluded.digest_enabled`,
+    [input.student,input.kind,input.push_enabled,input.digest_enabled]);
+    return input;
+  });
   read('/notification-prefs',noInput, async client => {
     const { rows } = await client.query('select email_mode,push_enabled from notification_prefs where user_id=app.current_user()');
     return rows[0] ?? { email_mode:'off',push_enabled:true };

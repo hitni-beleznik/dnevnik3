@@ -1,3 +1,4 @@
+export const apiBodyLimit = 131072;
 export const apiCsp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 export const securityHeaders = {
   'strict-transport-security':'max-age=31536000',

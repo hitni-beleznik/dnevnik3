@@ -21,10 +21,13 @@ export function m2StaffRoutes(app,prefix,{ security }) {
   get('/classes/:id/lessons',params(['id'],z.strictObject({ monday:date })),async (client,req) => {
     await classScope(client,req.params.id);
     return (await client.query(`
-      select l.id,l.lesson_date,l.period_no,l.is_block,l.shift,l.topic,s.name as subject,
+      select l.id,l.assignment_id,l.lesson_date,l.period_no,l.is_block,l.shift,l.topic,s.name as subject,
         u.first_name,u.last_name,cg.name as group_name,
         app.lesson_absence_count(l.school_year_id,l.id) as absent_count,
-        not app.within_edit_window(l.school_id,l.created_at) as locked
+        not app.within_edit_window(l.school_id,l.created_at) as locked,
+        l.teacher_id=app.current_user() as own,
+        app.approved_change(l.school_id,l.school_year_id,'lesson',l.id,'correct') as correct_approved,
+        app.approved_change(l.school_id,l.school_year_id,'lesson',l.id,'delete') as delete_approved
       from lessons l join teaching_assignments a on a.id=l.assignment_id join subjects s on s.id=a.subject_id
       left join users u on u.id=l.teacher_id left join class_groups cg on cg.id=l.group_id
       where l.class_id=$1 and l.deleted_at is null and l.lesson_date between $2::date and $2::date+6
@@ -180,7 +183,8 @@ export function m2StaffRoutes(app,prefix,{ security }) {
 
   get('/change-requests',noInput,async client => (await client.query(`
     select r.id,r.school_id,r.school_year_id,r.grade_id,r.status,r.action,r.reason,
+      r.status in ('pending','forwarded') and r.created_at<=statement_timestamp()-interval '7 days' as can_expire,
       r.requested_by=app.current_user() as own,app.has_role(r.school_id,'coordinator') as coordinator,
       app.has_role(r.school_id,'director') as director
-    from change_requests r where r.status in ('pending','forwarded','approved','rejected') order by r.created_at desc limit 100`)).rows);
+    from change_requests r where r.status in ('pending','forwarded','approved','rejected','expired','applied') order by r.created_at desc limit 100`)).rows);
 }

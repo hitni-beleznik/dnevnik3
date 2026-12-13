@@ -8,8 +8,10 @@ import { CalendarInput,mondayOf,Note,ResourceStatus,Screen,useResource,withDays 
 const days = ['Понедељак','Уторак','Среда','Четвртак','Петак','Субота','Недеља'];
 const testKinds = { written_assignment:'Писмени задатак',test:'Контролни задатак',quiz:'Кратка провера' };
 
-export function LessonLog({ t,entry,cache,revision,outbox,go,onBack }) {
+export function LessonLog({ t,entry,cache,revision,outbox,go,onBack,write }) {
   const [day,setDay] = useState(today);
+  const [editing,setEditing]=useState();
+  const [busy,setBusy]=useState(false);
   const monday = mondayOf(day);
   const path = '/classes/'+entry.class_id+'/lessons?monday='+monday;
   const resource = useResource('staff',path,{ cacheKey:cache(path),revision });
@@ -18,6 +20,19 @@ export function LessonLog({ t,entry,cache,revision,outbox,go,onBack }) {
     op.payload.type==='lesson' && op.payload.date===day && !records.some(row=>row.id===op.id))) {
     records.push({ id:op.id,period_no:op.payload.period,topic:op.payload.topic,subject:entry.subject,
       absent_count:op.payload.absences.length,shift:entry.shift??op.payload.shift,group_name:entry.group_name,pending:true });
+  }
+  async function submit(event) {
+    event.preventDefault();
+    const form=new FormData(event.currentTarget);
+    const {row,action}=editing;
+    const payload={assignment:entry.id,lesson:row.id};
+    const operation=action==='edit'?{type:'lesson_update',...payload,topic:form.get('note')}:
+      action==='delete'?{type:'lesson_delete',...payload}:
+      {type:'change_request',recordType:'lesson',record:row.id,action:action==='request_edit'?'correct':'delete',reason:form.get('note')};
+    setBusy(true);
+    try {
+      if (await write(operation)) {setEditing(undefined);resource.reload();}
+    } finally {setBusy(false);}
   }
   return <Screen t={t} onBack={onBack} title="Дневник рада" context={entry.label}>
     <div className="actions">
@@ -47,6 +62,21 @@ export function LessonLog({ t,entry,cache,revision,outbox,go,onBack }) {
         <p>{t(row.topic)}</p>
         <small>{[row.first_name && name(row),row.group_name,row.shift==='morning' ? 'Пре подне' : row.shift==='afternoon' ? 'После подне' : '',
           'Одсутно '+row.absent_count].filter(Boolean).map(t).join(' · ')}</small>
+        {row.own && row.assignment_id===entry.id && <details>
+          <summary>{t('Измене часа')}</summary>
+          {editing?.row.id===row.id?<form className="stack" onSubmit={submit}>
+            {editing.action==='delete'?<p>{t('Потврдите брисање часа и уклањање његових изостанака из приказа.')}</p>:
+              <Note t={t} label={editing.action==='edit'?'Наставна јединица':'Разлог за захтев'}
+                defaultValue={editing.action==='edit'?row.topic:''} maxLength={editing.action==='edit'?300:500} required/>}
+            <div className="actions"><button className="primary" disabled={busy}>{t('Потврди')}</button>
+              <button type="button" onClick={()=>setEditing(undefined)}>{t('Одустани')}</button></div>
+          </form>:<div className="actions">
+            <button onClick={()=>setEditing({row,action:row.locked&&!row.correct_approved?'request_edit':'edit'})}>
+              {t(row.locked&&!row.correct_approved?'Затражи исправку часа':'Исправи час')}</button>
+            <button onClick={()=>setEditing({row,action:row.locked&&!row.delete_approved?'request_delete':'delete'})}>
+              {t(row.locked&&!row.delete_approved?'Затражи брисање часа':'Обриши час')}</button>
+          </div>}
+        </details>}
       </li>)}</ul>
     </section>
   </Screen>;

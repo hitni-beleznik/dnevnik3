@@ -41,6 +41,11 @@ export function FamilyRecords({ t,student,onBack }) {
           </li>)}</ul>
         </section>;
       })}</div>
+      {!!data.consultations?.length&&<section className="panel stack">
+        <h2>{t('Термини за разговор')}</h2>
+        <ul className="m2-list">{data.consultations.map(row=><li key={row.first_name+row.last_name+row.availability}>
+          {t(row.first_name+' '+row.last_name)} · {t(row.availability)}</li>)}</ul>
+      </section>}
       <section className="panel stack">
         <h2>{t('Распоред часова')}</h2>
         <div className="actions" role="group" aria-label={t('Дани у распореду')}>

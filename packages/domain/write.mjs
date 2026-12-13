@@ -28,6 +28,8 @@ export const payload = z.discriminatedUnion('type', [
     kind: z.enum(['oral', 'written', 'test', 'homework', 'activity', 'other']),
     value: mark, corrects:uuid.optional(), note: text(z.string().max(300)).optional(),
   }),
+  z.strictObject({ type:z.literal('lesson_update'),assignment,lesson:uuid,topic:text(z.string().trim().min(1).max(300)) }),
+  z.strictObject({ type:z.literal('lesson_delete'),assignment,lesson:uuid }),
   z.strictObject({ type:z.literal('grade_delete'),assignment,grade:uuid,reason:detail }),
   z.strictObject({ type:z.literal('bulk_grades'),assignment,test:uuid,
     entries:z.array(z.strictObject({ student:uuid,value:mark })).min(1).max(100)

@@ -5,6 +5,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 
 export const name = pupil => pupil.first_name + ' ' + pupil.last_name;
 import { MinimumWarning } from './m2-minimum.jsx';
+import { useResource } from './m2-shared.jsx';
 import { DateField, displayDate, today } from './date-field.jsx';
 export { displayDate };
 const statuses = { unresolved:'Нерешено',justified:'Оправдано',unjustified:'Неоправдано' };
@@ -14,12 +15,14 @@ export function Back({ t,onClick }) {
   return <button type="button" className="back" onClick={onClick}><ArrowLeft size={17}/>{t('Назад')}</button>;
 }
 
-export function Overview({ t,assignments,rosters,admin,onSelect,onStaffView }) {
+export function Overview({ t,assignments,rosters,admin,office,onSelect,onStaffView }) {
   return <>
     <div className="heading"><div><p className="context"><CalendarDays size={16}/> {displayDate(today())}</p>
       <h1>{t('Моја одељења')}</h1></div></div>
     {!assignments.length && <div className="panel">{t('Још немате одељења. Координатор школе вас додаје.')}</div>}
     <div className="actions">
+      {office&&<button onClick={()=>onStaffView('office')}>{t('Управа школе')}</button>}
+      {assignments.length>0&&<button onClick={()=>onStaffView('consultations')}>{t('Термини за разговор')}</button>}
       <button onClick={()=>onStaffView('discipline')}>{t('Дисциплински поступци')}</button>
       <button onClick={()=>onStaffView('changes')}>{t('Захтеви за измену')}</button>
       {admin && <button onClick={()=>onStaffView('council-admin')}>{t('Управљање полугодиштима')}</button>}
@@ -42,6 +45,7 @@ export function Overview({ t,assignments,rosters,admin,onSelect,onStaffView }) {
           <button onClick={()=>onSelect(entry,'term')}>{t('Предлози закључних оцена')}</button>
           {entry.class_teacher && <>
             <button onClick={()=>onSelect(entry,'absences')}>{t('Правдање изостанака')}</button>
+            <button onClick={()=>onSelect(entry,'class-office')}>{t('Записници и кретање ученика')}</button>
             <button onClick={()=>onSelect(entry,'council')}>{t('Одељењско веће')}</button>
             <button onClick={()=>onSelect(entry,'discipline')}>{t('Поступци у одељењу')}</button>
           </>}
@@ -51,7 +55,7 @@ export function Overview({ t,assignments,rosters,admin,onSelect,onStaffView }) {
   </>;
 }
 
-export function Lesson({ t,pupils,entry,onSave,onBack }) {
+export function Lesson({ t,pupils,entry,onSave,onBack,onMonitorSave }) {
   const [absences,setAbsences] = useState([]);
   const [focused,setFocused] = useState(0);
   const [period,setPeriod] = useState(1);
@@ -60,10 +64,12 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
   const [topic,setTopic] = useState('');
   const [date,setDate] = useState(today);
   const [overridden,setOverridden] = useState(null);
+  const [monitorStatus,setMonitorStatus]=useState('');
+  const previous=useResource('staff',date?'/class-office/previous/'+entry.id+'?date='+date:null);
   const alphabetical = [...pupils].sort((a,b)=>(a.last_name+' '+a.first_name).localeCompare(b.last_name+' '+b.first_name,'sr'));
   const schoolWeek = day => Math.floor((Date.parse(day)+3*86400000)/(7*86400000));
   const firstMonitor = alphabetical.length ? (2*Math.max(0,schoolWeek(date)-schoolWeek(entry.starts_on??date))) % alphabetical.length : 0;
-  const monitors = overridden ?? alphabetical.slice(firstMonitor).concat(alphabetical.slice(0,firstMonitor)).slice(0,2).map(pupil=>pupil.id);
+  const monitors = overridden ?? entry.monitor_override ?? alphabetical.slice(firstMonitor).concat(alphabetical.slice(0,firstMonitor)).slice(0,2).map(pupil=>pupil.id);
   async function submit(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -92,6 +98,9 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
       <label>{t('Наставна јединица *')}<textarea required maxLength={300} rows={3}
         value={topic} onChange={event => setTopic(event.target.value)} />
         <small className="counter">{topic.length}/300</small></label>
+      {previous.data?.topic && <details><summary>{t('Претходни час')}</summary><p>{t(previous.data.topic)}</p>
+        <button type="button" onClick={()=>setTopic(previous.data.topic)}>{t('Употреби претходну наставну јединицу')}</button>
+      </details>}
       {!!pupils.length && <details>
         <summary>{t('Редари')} · {monitors.filter(id=>pupils.some(pupil=>pupil.id===id)).map(id=>t(name(pupils.find(pupil=>pupil.id===id)))).join(', ') || '—'}</summary>
         <div className="form-row">{[0,1].map(index=><label key={index}>{t(index===0?'Први редар':'Други редар')}
@@ -103,6 +112,15 @@ export function Lesson({ t,pupils,entry,onSave,onBack }) {
             <option value="">{t('Без редара')}</option>
             {alphabetical.map(pupil=><option disabled={pupil.id===monitors[1-index]} key={pupil.id} value={pupil.id}>{t(name(pupil))}</option>)}
           </select></label>)}</div>
+        {entry.class_teacher&&onMonitorSave&&<button type="button" disabled={busy} onClick={async ()=>{
+          setBusy(true);
+          try {
+            await onMonitorSave(monitors.filter(id=>pupils.some(pupil=>pupil.id===id)));
+            setMonitorStatus('Редари су сачувани за одељење.');
+          } catch {setMonitorStatus('Промена није сачувана. Покушајте поново.');}
+          finally {setBusy(false);}
+        }}>{t('Сачувај редаре за одељење')}</button>}
+        {monitorStatus&&<p role="status">{t(monitorStatus)}</p>}
       </details>}
     </div>
     <section className="panel">

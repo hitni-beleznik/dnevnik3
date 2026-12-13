@@ -90,7 +90,7 @@ export function security({ plane, redis, db }) {
       await identityRate(identity);
       if (plane === 'staff' && !credential) {
         const { rows: [permission] } = await client.query('select app.is_staff_anywhere() as allowed');
-        if (!permission.allowed) throw new Failure(403, 'staff_required');
+        if (!permission.allowed && !(await client.query('select app.has_regional_office() as allowed')).rows[0].allowed) throw new Failure(403, 'staff_required');
       }
       return work(client, keys);
     }, !write);

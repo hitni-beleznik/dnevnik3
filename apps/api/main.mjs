@@ -1,9 +1,10 @@
 import { enforceRouteSchemas,noInput } from './routes.mjs';
 import { planeOrigin } from '../../packages/domain/deployment.mjs';
-import { apiCsp, securityHeaders } from '../../packages/domain/headers.mjs';
+import { apiBodyLimit, apiCsp, securityHeaders } from '../../packages/domain/headers.mjs';
 import Fastify from 'fastify';
 import { createClient } from 'redis';
 import { ZodError } from 'zod';
+import { totpRoutes } from './m3-totp.mjs';
 import { authRoutes } from './auth.mjs';
 import { pool } from './db.mjs';
 import { parentRoutes,pushRoutes } from './parent.mjs';
@@ -30,7 +31,7 @@ const app = Fastify({
     'req.headers.cookie','req.headers.authorization','res.headers["set-cookie"]',
     'req.body','res.body','token','invite','setup','email','first_name','last_name','healthDetail',
   ] },
-  disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:131072,trustProxy:1,
+  disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:apiBodyLimit,trustProxy:1,
 });
 enforceRouteSchemas(app);
 const security = createSecurity({ plane,redis,db,origin });
@@ -79,6 +80,7 @@ app.get('/metrics',noInput,async (_request,reply) => {
 });
 
 authRoutes(app,prefix,config);
+totpRoutes(app,prefix,config);
 pushRoutes(app,prefix,config);
 messageRoutes(app,prefix,config);
 if (plane === 'staff') {

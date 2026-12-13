@@ -7,6 +7,9 @@ import { uuid } from '../../packages/domain/write.mjs';
 import { Failure, hash, randomToken } from './request.mjs';
 import { decryptHealth } from './health.mjs';
 import { m2StaffRoutes } from './m2-staff.mjs';
+import { classOfficeRoutes } from './m3-class.mjs';
+import { schoolRoutes } from './m3-school.mjs';
+import { schoolSecurityRoutes } from './m3-security.mjs';
 
 const assignmentsSql = `
   select a.id,a.school_id as school,c.school_year_id as year,a.class_id,
@@ -17,11 +20,12 @@ const assignmentsSql = `
     coalesce(case when sch.level<>'primary' and minimum.value ~ '^[1-9][0-9]?$' then minimum.value::int end,
       case when i.weekly_hours=1 then 2 else 4 end) as grade_minimum,
     sch.level<>'primary' and coalesce(minimum.value !~ '^[1-9][0-9]?$',true) as verify_minimum,
-    c.class_teacher_id=app.current_user() as class_teacher
+    c.class_teacher_id=app.current_user() as class_teacher,m.pupils as monitor_override
   from teaching_assignments a join classes c on c.id=a.class_id
   join schools sch on sch.id=a.school_id join subjects s on s.id=a.subject_id
   join school_years y on y.id=c.school_year_id and y.is_current
   left join class_groups cg on cg.id=a.group_id
+  left join class_monitor_overrides m on m.class_id=c.id
   left join curriculum_items i on (i.program_id,i.grade_level,i.subject_id)=(c.program_id,c.grade_level,s.id)
   left join codebook_versions cb on cb.id=i.codebook_version_id
   left join lateral (select cb.entries->>case when i.weekly_hours=1 then 'minimum_grades_one_hour'
@@ -60,11 +64,18 @@ async function roster(client, id, assignment) {
 export function staffRoutes(app, prefix, { security }) {
   const get = (path, schema,handler) => app.get(prefix + path, schema,req => security.run(req, client => handler(client,req)));
   m2StaffRoutes(app,prefix,{ security });
+  classOfficeRoutes(app,prefix,{ security });
+  schoolRoutes(app,prefix,{ security });
+  schoolSecurityRoutes(app,prefix,{ security });
   get('/home',noInput, async client => (await client.query(assignmentsSql)).rows);
   get('/notifications',noInput, async client => (await client.query('select kind,created_at from notifications where user_id=app.current_user() order by created_at desc limit 30')).rows);
-  get('/classes/:id/roster',params(['id'],z.strictObject({ assignment:uuid.optional() })), (client, request) => roster(client,uuid.parse(request.params.id),
-    uuid.optional().parse(request.query.assignment)));
+  get('/classes/:id/roster',params(['id'],z.strictObject({ assignment:uuid.optional() })),async (client,request)=>{
+    await client.query('set local jit=off');
+    return roster(client,request.params.id,request.query.assignment);
+  });
   get('/sync/pull',query(z.strictObject({ since:z.string().max(80).optional() })), async (client, request) => {
+    // Per-assignment roster queries are short even when a school has many grades.
+    await client.query('set local jit=off');
     const { since } = z.object({ since:z.string().max(80).optional() }).parse(request.query);
     const { rows: assignments } = await client.query(assignmentsSql);
     const rosters = [];
@@ -73,7 +84,9 @@ export function staffRoutes(app, prefix, { security }) {
     }
     const { rows: [identity] } = await client.query(`
       select app.current_user() as user,
-        exists(select from app.my_school_ids(array['director','coordinator']::member_role[])) as admin`);
+        exists(select from app.my_school_ids(array['director','coordinator']::member_role[])) as admin,
+        (app.has_regional_office() or exists(select from app.my_school_ids(
+          array['director','coordinator','pedagogue','secretary']::member_role[]))) as office`);
     const data = { assignments,rosters,...identity };
     const cursor = createHash('sha256').update(JSON.stringify(data)).digest('base64url');
     if (since === cursor) return { unchanged:true,cursor,user:identity.user };

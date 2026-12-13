@@ -24,6 +24,7 @@ export async function api(plane,path,{ method='GET',body,session=staffSession }=
 
 export async function login(plane,link,invite,shared = false) {
   const challenge = await api(plane,'/auth/passkey/options',{ method:'POST',body:{ link,invite,shared } });
+  shared ||= challenge.hardware ?? false;
   const start = challenge.mode === 'registration' ? startRegistration : startAuthentication;
   const response = await start({ optionsJSON:challenge.options });
   const handle = challenge.mode === 'registration' ? challenge.options.user.id : response.response.userHandle;
@@ -134,4 +135,12 @@ export async function disablePush(plane) {
   if (!subscription) return;
   await api(plane,'/push-subscriptions',{ method:'DELETE',body:{ endpoint:subscription.toJSON().endpoint } });
   await subscription.unsubscribe();
+}
+
+export async function fallbackLogin(fallback,code) {
+  const device=await newDevice();
+  const account=await api('staff','/auth/totp',{method:'POST',body:{fallback,code,device:device.id,publicKey:device.publicKey}});
+  sharedDevices.set(account,{device,seq:0,pending:null});
+  await api('staff','/devices',{method:'POST',session:account.session,body:{device:device.id,publicKey:device.publicKey}});
+  return account;
 }

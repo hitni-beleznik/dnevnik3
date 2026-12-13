@@ -1,0 +1,499 @@
+'use client';
+import { useState } from 'react';
+import { api } from './client.mjs';
+import { name,displayDate } from './components.jsx';
+import { CalendarInput,Note,ResourceStatus,Screen,useResource,withDays } from './m2-shared.jsx';
+import { AuditOffice } from './m3-audit.jsx';
+
+const root = '/school-office';
+const metrics = { lessons:'Неуписани часови',grades:'Ученици са недовољно оцена',absences:'Неоправдани изостанци',requests:'Захтеви на чекању' };
+const titles = { setup:'Увоз школских података',staff:'Регистар запослених',groups:'Групе',calendar:'Школски календар',
+  timetable:'Распоред часова',dashboard:'Преглед рада школе',inspection:'Преглед дневника',support:'Стручна служба',audit:'Траг измена' };
+const errors = { csv_header:'Проверите ред са називима колона.',csv_format:'Проверите наводнике и зарезе у датотеци.',
+  csv_limit:'У једној датотеци може бити највише 500 редова.',register_rule:'Проверите датуме и могуће преклапање записа.',
+  invalid_input:'Проверите унете податке.',record_unavailable:'Запис није доступан.',school_role_required:'Немате приступ овој радњи.' };
+export const officeUrl = (page,scope,filters={})=>root+'/'+page+'?'+new URLSearchParams({...scope,...filters});
+export const textDate = value=>value?displayDate(value.slice(0,10)):'—';
+
+export function useOfficeAction(scope,reload) {
+  const [busy,setBusy] = useState(false);
+  const [status,setStatus] = useState('');
+  async function send(path,body) {
+    setBusy(true);setStatus('');
+    try {
+      const result = await api('staff',root+'/'+path,{method:'POST',body:{...scope,...body}});
+      setStatus(path==='access'?'Упутство је припремљено за слање.':'Сачувано.');
+      reload?.();
+      return result;
+    } catch (error) {
+      setStatus(errors[error.message] || 'Промена није сачувана. Покушајте поново.');
+    } finally {setBusy(false);}
+  }
+  return { send,busy,status,setStatus };
+}
+
+const access = school => ({
+  dashboard:school.director,setup:school.coordinator,staff:school.coordinator||school.director||school.secretary,
+  groups:school.coordinator||school.director,calendar:school.coordinator||school.director,timetable:school.coordinator||school.director,
+  inspection:school.region||school.coordinator||school.director||school.pedagogue,support:school.pedagogue,audit:school.coordinator||school.director,
+});
+
+export function SchoolOffice({t,view,navigate,onBack}) {
+  const resource=useResource('staff',root);
+  const [selected,setSelected]=useState();
+  const school=resource.data?.schools.find(item=>item.id===selected) ?? resource.data?.schools[0];
+  const year=resource.data?.year;
+  const scope={school:school?.id,year:year?.id};
+  const page=view.slice('office-'.length);
+  const allowed=school?access(school):{};
+  const props={t,scope,year,school,go:page=>navigate({view:['changes','council-admin'].includes(page)?page:'office-'+page})};
+  const sections={setup:Setup,staff:Staff,groups:Groups,calendar:Calendar,timetable:Timetable,dashboard:Dashboard,
+    inspection:Inspection,support:Support,audit:AuditOffice};
+  const Content=sections[page];
+  return <Screen t={t} title={allowed[page]?titles[page]:'Управа школе'} context={school?.name}
+    onBack={Content?()=>navigate({view:'office'}):onBack}>
+    <ResourceStatus t={t} resource={resource}/>
+    {resource.data && !school && <p>{t('Немате приступ управи школе.')}</p>}
+    {resource.data?.schools.length>1 && <label>{t('Школа')}<select value={school.id} onChange={event=>setSelected(event.target.value)}>
+      {resource.data.schools.map(row=><option key={row.id} value={row.id}>{t(row.name)}</option>)}
+    </select></label>}
+    {school && year && (Content && allowed[page]?<Content key={school.id+page} {...props}/>:
+      <div className="assignment-grid">{Object.entries(titles).filter(([item])=>allowed[item]).map(([item,title])=>
+        <button className="panel office-tile" key={item} onClick={()=>props.go(item)}>{t(title)}</button>)}</div>)}
+  </Screen>;
+}
+
+function ActionStatus({t,action}) {
+  return action.status && <p role="status">{t(action.status)}</p>;
+}
+function Select({t,label,name,items,value,onChange,optional=false}) {
+  return <label>{t(label)}<select aria-label={t(label)} name={name} value={value} onChange={onChange} required={!optional}>
+    <option value="">{t(optional?'—':'Изаберите')}</option>
+    {items.map(([id,text])=><option key={id} value={id}>{t(text)}</option>)}
+  </select></label>;
+}
+function Table({t,headers,rows,empty='Нема записа.'}) {
+  if (!rows.length) return <p>{t(empty)}</p>;
+  return <table className="office-table"><thead><tr>{headers.map(header=><th key={header} scope="col">{t(header)}</th>)}</tr></thead>
+    <tbody>{rows.map((row,index)=><tr key={index}>{row.map((cell,column)=><td key={column} data-label={t(headers[column])}>
+      {typeof cell==='string'?t(cell):cell}</td>)}</tr>)}</tbody></table>;
+}
+
+const csvKinds = {
+  classes:['Одељења','label,grade,shift'],subjects:['Предмети из шифарника','code'],
+  staff:['Запослени','first,last,email,workload'],pupils:['Ученици','first,last,class,roll'],
+  guardians:['Родитељи и старатељи','first,last,class,email'],groups:['Групе','class,name'],
+  members:['Чланови група','class,group,first,last,from,to'],assignments:['Задужења наставника','class,subject,teacher,group'],
+  timetable:['Распоред','class,subject,teacher,group,weekday,period,shift,room,from,to'],calendar:['Календар','date,kind,weekday'],
+};
+const reportLabels = { create:'Нови запис',update:'Измена',unchanged:'Већ уписано',invalid_input:'Неисправна вредност',
+  timetable_conflict:'Преклапање у распореду',register_rule:'Проверите ограничења записа',record_conflict:'Подаци се разликују од постојећег записа',
+  ambiguous_match:'Пронађено је више особа или записа',codebook_code:'Шифра није у шифарнику',class_unavailable:'Одељење није пронађено',
+  group_unavailable:'Група није пронађена',student_unavailable:'Ученик није пронађен',teacher_unavailable:'Наставник није пронађен',
+  assignment_unavailable:'Задужење није пронађено',subject_unavailable:'Предмет није пронађен' };
+
+function Setup({t,scope}) {
+  const resource=useResource('staff',officeUrl('setup',scope));
+  const action=useOfficeAction(scope);
+  const [kind,setKind]=useState('classes');
+  const [file,setFile]=useState();
+  const [content,setContent]=useState('');
+  const [report,setReport]=useState();
+  async function preview(event) {
+    event.preventDefault();
+    if (!file || file.size>120000) { action.setStatus('Изаберите мању CSV датотеку.'); return; }
+    const csv=await file.text();
+    setContent(csv);
+    const result=await action.send('setup',{kind,csv});
+    setReport(result);
+    if (result) action.setStatus('');
+  }
+  async function confirm() {
+    const result=await action.send('setup',{kind,csv:content,confirm:true});
+    if (result) setReport(result);
+  }
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    <form className="panel stack" onSubmit={preview}>
+      <label>{t('Врста података')}<select value={kind} onChange={event=>{setKind(event.target.value);setReport(undefined);}}>
+        {Object.entries(csvKinds).map(([key,[title]])=><option key={key} value={key}>{t(title)}</option>)}
+      </select></label>
+      <p>{t('Први ред датотеке')} <code>{csvKinds[kind][1]}</code></p>
+      <a download={kind+'.csv'} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(csvKinds[kind][1]+'\n')}>{t('Преузми образац')}</a>
+      {kind==='subjects' && <ul>{resource.data?.codebook.map(row=><li key={row.code}>{row.code} · {t(row.name)}</li>)}</ul>}
+      <label>{t('CSV датотека')}<input type="file" accept=".csv,text/csv" required onChange={event=>{
+        setFile(event.target.files[0]);setReport(undefined);
+      }}/></label>
+      <button className="primary" disabled={action.busy}>{t('Прегледај увоз')}</button>
+    </form>
+    <ActionStatus t={t} action={action}/>
+    {report && <section className="panel stack">
+      <h2>{t(report.committed?'Извештај о увозу':'Преглед увоза')}</h2>
+      <Table t={t} headers={['Ред','Исход']} rows={report.rows.map(row=>[row.line,reportLabels[row.error||row.action]||'Проверите ред'])}/>
+      {report.committed?<p role="status">{t('Број сачуваних редова')} · {report.applied}</p>:
+        report.rows.some(row=>row.error)?<p>{t('Исправите означене редове и поново учитајте датотеку.')}</p>:
+          <><p>{t(kind==='guardians'?'Потврдом се позиви припремају за слање.':'Потврдите упис ових редова.')}</p>
+            <button className="primary" disabled={action.busy} onClick={confirm}>{t('Потврди увоз')}</button></>}
+    </section>}
+  </>;
+}
+
+const roleLabels = { teacher:'Наставник',class_teacher:'Разредни старешина',pedagogue:'Стручна служба',secretary:'Секретар',
+  coordinator:'Координатор',director:'Директор' };
+function Staff({t,scope,school}) {
+  const resource=useResource('staff',officeUrl('staff',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  const [user,setUser]=useState('');
+  const [accessRequest,setAccessRequest]=useState();
+  const data=resource.data;
+  const people=data?.staff.map(row=>[row.id,name(row)])??[];
+  const teacherOptions=data?.staff.filter(row=>row.roles.includes('teacher')).map(row=>[row.id,name(row)])??[];
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    {data && <section className="panel">
+      <Table t={t} headers={['Име и презиме','Улоге','Норма']} rows={data.staff.map(row=>[
+        name(row),row.roles.map(role=>roleLabels[role]).join(', '),row.workload===null?'—':Number(row.workload)+' %'])}/>
+    </section>}
+    {data && school.coordinator && <>
+      <form className="panel stack" onSubmit={event=>{
+        event.preventDefault();const form=new FormData(event.currentTarget);
+        action.send('staff',{user,workload:Number(form.get('workload'))});
+      }}>
+        <h2>{t('Промена норме')}</h2>
+        <Select t={t} name="user" label="Запослени" value={user} onChange={event=>setUser(event.target.value)} items={people}/>
+        <label>{t('Норма у процентима')}<input name="workload" type="number" min="0" max="100" step="0.01"
+          key={user} defaultValue={data.staff.find(row=>row.id===user)?.workload ?? ''} required/></label>
+        <button disabled={action.busy}>{t('Сачувај норму')}</button>
+      </form>
+      <form className="panel stack" onSubmit={event=>{
+        event.preventDefault();const form=new FormData(event.currentTarget);
+        action.send('class-teacher',{ class:form.get('class'),user:form.get('user'),confirm:false });
+      }}>
+        <h2>{t('Постави разредног старешину')}</h2>
+        <Select t={t} name="class" label="Одељење" items={data.classes.map(row=>[row.id,row.label])}/>
+        <Select t={t} name="user" label="Наставник" items={teacherOptions}/>
+        <p>{t('Директор посебно потврђује приступ здравственим подацима.')}</p>
+        <button disabled={action.busy}>{t('Постави старешину')}</button>
+      </form>
+      <form className="panel stack" onSubmit={event=>{
+        event.preventDefault();const form=new FormData(event.currentTarget);
+        setAccessRequest({user:form.get('user'),action:form.get('action')});
+      }}>
+        <h2>{t('Приступни кључеви и опоравак налога')}</h2>
+        <Select t={t} name="user" label="Запослени" items={people}/>
+        <Select t={t} name="action" label="Радња" items={[['hardware','Издај безбедносни кључ'],['recovery','Опоравак после губитка уређаја']]}/>
+        <button disabled={action.busy}>{t('Припреми упутство')}</button>
+        {accessRequest && <div className="stack">
+          <p>{t(accessRequest.action==='recovery'?'Опоравак одјављује запосленог и поништава старе кључеве.':
+            'Запослени ће добити везу за подешавање кључа.')}</p>
+          <div className="actions"><button type="button" className="primary" disabled={action.busy} onClick={async ()=>{
+            if (await action.send('access',accessRequest)) setAccessRequest(undefined);
+          }}>{t('Потврди')}</button><button type="button" onClick={()=>setAccessRequest(undefined)}>{t('Одустани')}</button></div>
+        </div>}
+      </form>
+    </>}
+    {data && school.director && <section className="panel stack">
+      <h2>{t('Приступ здравственим подацима')}</h2>
+      <Table t={t} headers={['Одељење','Разредни старешина','Потврда']} rows={data.classes.filter(row=>row.class_teacher_id).map(row=>[
+        row.label,people.find(([id])=>id===row.class_teacher_id)?.[1]??'—',row.confirmed?t('Потврђено'):
+          <button disabled={action.busy} onClick={()=>action.send('class-teacher',{class:row.id,user:row.class_teacher_id,confirm:true})}>
+            {t('Потврди приступ')} · {row.label}</button>])}/>
+    </section>}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
+
+function Groups({t,scope,school,year}) {
+  const resource=useResource('staff',officeUrl('groups',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  const [classId,setClass]=useState('');
+  const [groupId,setGroup]=useState('');
+  const [pupil,setPupil]=useState('');
+  const data=resource.data;
+  const groups=data?.groups.filter(row=>row.class_id===classId)??[];
+  const people=data?.pupils.filter(row=>row.class_id===classId)??[];
+  const member=data?.members.find(row=>row.group_id===groupId && row.student_id===pupil);
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    {data && <section className="panel stack">
+      <Select t={t} label="Одељење" value={classId} onChange={event=>{setClass(event.target.value);setGroup('');setPupil('');}}
+        items={data.classes.map(row=>[row.id,row.label])}/>
+      {classId && <Select t={t} label="Група" value={groupId} onChange={event=>setGroup(event.target.value)}
+        items={groups.map(row=>[row.id,row.name])} optional/>}
+      {school.coordinator && classId && <form className="stack" key={groupId} onSubmit={async event=>{
+        event.preventDefault();
+        const result=await action.send('groups',{class:classId,id:groupId||undefined,name:new FormData(event.currentTarget).get('name')});
+        if (result) setGroup(result.id);
+      }}>
+        <label>{t('Назив групе')}<input name="name" required maxLength={80} defaultValue={groups.find(row=>row.id===groupId)?.name}/></label>
+        <button disabled={action.busy}>{t(groupId?'Сачувај назив':'Додај групу')}</button>
+      </form>}
+      {groupId && <>
+        <Table t={t} headers={['Ученик','Од','До']} rows={data.members.filter(row=>row.group_id===groupId).map(row=>[
+          people.find(person=>person.id===row.student_id)?name(people.find(person=>person.id===row.student_id)):'—',
+          textDate(row.starts_on),textDate(row.ends_on)])}/>
+        {school.coordinator && <form className="stack" onSubmit={event=>{
+          event.preventDefault();const form=new FormData(event.currentTarget);
+          action.send('group-members',{group:groupId,student:pupil,from:form.get('from'),to:form.get('to')||undefined});
+        }}>
+          <Select t={t} label="Ученик" value={pupil} onChange={event=>setPupil(event.target.value)}
+            items={people.map(row=>[row.id,name(row)])}/>
+          <div className="form-row" key={pupil+groupId}>
+            <CalendarInput t={t} name="from" label="Члан од" defaultValue={member?.starts_on??year.starts_on}/>
+            <CalendarInput t={t} name="to" label="Члан до" required={false} defaultValue={member?.ends_on??''}/>
+          </div>
+          <button disabled={action.busy}>{t('Сачувај чланство')}</button>
+        </form>}
+      </>}
+    </section>}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
+
+const weekdays=['Понедељак','Уторак','Среда','Четвртак','Петак','Субота','Недеља'];
+const dayKinds={school:'Настава',holiday:'Без наставе',saturday_as:'Радна субота'};
+function Calendar({t,scope,school,year}) {
+  const resource=useResource('staff',officeUrl('calendar',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  const [day,setDay]=useState(()=>new Date().toISOString().slice(0,10));
+  const [kind,setKind]=useState('school');
+  const data=resource.data;
+  const month=day.slice(0,7);
+  const first=month+'-01';
+  const date=new Date(first+'T12:00Z');
+  const offset=(date.getUTCDay()+6)%7;
+  const dates=Array.from({length:42},(_,index)=>withDays(first,index-offset));
+  const changeDay=value=>{setDay(value);setKind(data?.find(row=>row.day===value)?.kind??'school');};
+  function keyboard(event,value) {
+    const movement={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[event.key];
+    if (!movement) return;
+    event.preventDefault();
+    const next=withDays(value,movement);
+    changeDay(next);
+    requestAnimationFrame(()=>document.getElementById('calendar-'+next)?.focus());
+  }
+  const monthTitle=new Intl.DateTimeFormat('sr-Cyrl',{month:'long',year:'numeric',timeZone:'UTC'}).format(date);
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    {data && <section className="panel stack">
+      <div className="split"><button aria-label={t('Претходни месец')} onClick={()=>changeDay(withDays(first,-1))}>‹</button>
+        <h2>{t(monthTitle)}</h2><button aria-label={t('Следећи месец')} onClick={()=>changeDay(withDays(first,32).slice(0,7)+'-01')}>›</button></div>
+      <table className="school-calendar" aria-label={t('Календар')}>
+        <thead><tr>{weekdays.map(item=><th scope="col" key={item} aria-label={t(item)}>{t(item).slice(0,2)}</th>)}</tr></thead>
+        <tbody>{Array.from({length:6},(_,week)=><tr key={week}>{dates.slice(week*7,week*7+7).map(value=>{
+          const row=data.find(item=>item.day===value);
+          return <td key={value}><button type="button" id={'calendar-'+value} tabIndex={value===day?0:-1}
+            aria-pressed={value===day} className={row?.local?'accent':undefined}
+            aria-label={t([textDate(value),row&&dayKinds[row.kind],row&&(row.local?'Школска измена':'Национални календар')].filter(Boolean).join(' · '))}
+            onKeyDown={event=>keyboard(event,value)} onClick={()=>changeDay(value)}>{Number(value.slice(-2))}{row?.local?' •':''}</button></td>;
+        })}</tr>)}</tbody>
+      </table>
+      <p>{textDate(day)} · {t(data.find(row=>row.day===day)?.local?'Школска измена':'Национални календар')}</p>
+      {school.coordinator && <form className="stack" onSubmit={event=>{
+        event.preventDefault();const form=new FormData(event.currentTarget);
+        action.send('calendar',{date:day,kind,weekday:kind==='saturday_as'?Number(form.get('weekday')):undefined});
+      }}>
+        <CalendarInput t={t} value={day} min={year.starts_on} max={year.ends_on} onChange={event=>{if (event.target.value) changeDay(event.target.value);}}/>
+        <Select t={t} label="Врста дана" value={kind} onChange={event=>setKind(event.target.value)} items={Object.entries(dayKinds)}/>
+        {kind==='saturday_as' && <Select t={t} name="weekday" label="Распоред за дан" items={weekdays.slice(0,5).map((text,index)=>[index+1,text])}/>}
+        <div className="actions"><button className="primary" disabled={action.busy}>{t('Сачувај измену')}</button>
+          {data.some(row=>row.day===day&&row.local)&&<button type="button" disabled={action.busy}
+            onClick={()=>action.send('calendar/remove',{date:day})}>{t('Врати национални календар')}</button>}</div>
+      </form>}
+    </section>}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
+
+const shifts={morning:'Смена А',afternoon:'Смена Б'};
+function Timetable({t,scope,school,year}) {
+  const resource=useResource('staff',officeUrl('timetable',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  const [dimension,setDimension]=useState('class_id');
+  const [filter,setFilter]=useState('');
+  const [shift,setShift]=useState('morning');
+  const [weekday,setWeekday]=useState(1);
+  const [edit,setEdit]=useState();
+  const [publish,setPublish]=useState(false);
+  const [active,setActive]=useState([1,1]);
+  const data=resource.data;
+  if (!data) return <ResourceStatus t={t} resource={resource}/>;
+  const map=new Map(data.assignments.map(row=>[row.id,row]));
+  const options=dimension==='room'?data.slots.filter(row=>row.room).map(row=>[row.room,row.room]):
+    data.assignments.map(row=>[row[dimension],dimension==='class_id'?row.label:name(row)]);
+  const filters=Array.from(new Map(options));
+  const option=filters.some(([id])=>id===filter)?filter:filters[0]?.[0];
+  const visible=data.slots.filter(row=>(row.shift===shift||!row.shift) && (!option ||
+    (dimension==='room'?row.room:map.get(row.assignment_id)?.[dimension])===option));
+  const cells=new Map();
+  for (const row of visible) {
+    const key=row.weekday+':'+row.period_no;
+    cells.set(key,[...(cells.get(key)??[]),row]);
+  }
+  function keyboard(event,day,period) {
+    const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const next=[Math.min(6,Math.max(1,day+delta[0])),Math.min(12,Math.max(0,period+delta[1]))];
+    setActive(next);
+    requestAnimationFrame(()=>document.getElementById('slot-'+next.join('-'))?.focus());
+  }
+  const assignmentText=row=>[row.label,row.subject,name(row),row.group_name].filter(Boolean).join(' · ');
+  function slotText(slot) {
+    const row=map.get(slot.assignment_id);
+    return row?[row.short_name,row.first_name[0]+'. '+row.last_name,row.group_name,slot.room].filter(Boolean).join(' · '):'—';
+  }
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    <section className="panel stack">
+      <div className="form-row">
+        <Select t={t} label="Приказ" value={dimension} onChange={event=>{setDimension(event.target.value);setFilter('');}}
+          items={Object.entries({class_id:'По одељењу',teacher_id:'По наставнику',room:'По учионици'})}/>
+        {filters.length>0&&<Select t={t} label="Избор приказа" value={option} items={filters} onChange={event=>setFilter(event.target.value)}/>}
+        <Select t={t} label="Смена" value={shift} items={Object.entries(shifts)} onChange={event=>setShift(event.target.value)}/>
+      </div>
+      <p>{t('Последња објављена верзија')} · {data.version||'—'}</p>
+      <table className="timetable-grid" aria-label={t('Недељни распоред')}>
+        <thead><tr><th scope="col">{t('Час')}</th>{weekdays.slice(0,6).map(day=><th scope="col" key={day}>{t(day)}</th>)}</tr></thead>
+        <tbody>{Array.from({length:13},(_,period)=><tr key={period}><th scope="row">{period}</th>{weekdays.slice(0,6).map((day,index)=>{
+          const dayNo=index+1;
+          const slots=cells.get(dayNo+':'+period)??[];
+          const title=slots.map(slotText).join(' / ')||'Слободно';
+          return <td key={day}>{school.coordinator?<button id={'slot-'+dayNo+'-'+period}
+            tabIndex={active[0]===dayNo&&active[1]===period?0:-1}
+            onKeyDown={event=>keyboard(event,dayNo,period)} onClick={()=>setEdit({weekday:dayNo,period_no:period})}
+            aria-label={t(day)+' · '+t('Час')+' '+period+' · '+t(title)}>{t(title)}</button>:t(title)}</td>;
+        })}</tr>)}</tbody>
+      </table>
+      <div className="timetable-day stack">
+        <Select t={t} label="Дан" value={weekday} items={weekdays.slice(0,6).map((day,index)=>[index+1,day])}
+          onChange={event=>setWeekday(Number(event.target.value))}/>
+        <Table t={t} headers={['Час','Распоред','Измене']} rows={Array.from({length:13},(_,period)=>[
+          period,(cells.get(weekday+':'+period)??[]).map(slotText).join(' / ')||'—',
+          school.coordinator?<button onClick={()=>setEdit({weekday,period_no:period})}>{t('Уреди')} · {period}</button>:'—',
+        ])}/>
+      </div>
+      {school.coordinator && <div className="actions">
+        <button onClick={()=>setEdit({weekday,period_no:1})}>{t('Додај термин')}</button>
+        <button onClick={()=>setPublish(true)}>{t('Објави распоред')}</button>
+      </div>}
+      {publish && <div className="stack"><p>{t('Ова верзија распореда ће бити видљива породицама.')}</p>
+        <div className="actions"><button className="primary" disabled={action.busy} onClick={async ()=>{
+          if (await action.send('timetable/publish',{})) setPublish(false);
+        }}>{t('Потврди објаву')}</button><button onClick={()=>setPublish(false)}>{t('Одустани')}</button></div></div>}
+    </section>
+    {edit && <form className="panel stack" key={edit.id??edit.weekday+':'+edit.period_no} onSubmit={async event=>{
+      event.preventDefault();const form=new FormData(event.currentTarget);
+      if (await action.send('timetable',{id:edit.id,assignment:form.get('assignment'),weekday:Number(form.get('weekday')),
+        period:Number(form.get('period')),shift,room:form.get('room').trim()||undefined,
+        from:form.get('from'),to:form.get('to')||undefined})) setEdit(undefined);
+    }}>
+      <h2>{t(edit.id?'Измена термина':'Нови термин')}</h2>
+      {!edit.id && (cells.get(edit.weekday+':'+edit.period_no)??[]).map(row=><button type="button" key={row.id}
+        onClick={()=>setEdit(row)}>{t('Уреди')} · {t(slotText(row))}</button>)}
+      <Select t={t} label="Задужење" name="assignment" items={data.assignments.map(row=>[row.id,assignmentText(row)])}
+        value={edit.assignment_id} onChange={event=>setEdit({...edit,assignment_id:event.target.value})}/>
+      <div className="form-row">
+        <label>{t('Дан')}<select name="weekday" defaultValue={edit.weekday}>{weekdays.slice(0,6).map((day,index)=>
+          <option key={day} value={index+1}>{t(day)}</option>)}</select></label>
+        <label>{t('Час')}<input type="number" min="0" max="12" name="period" required defaultValue={edit.period_no}/></label>
+        <label>{t('Учионица')}<input name="room" maxLength={80} defaultValue={edit.room??''}/></label>
+      </div>
+      <div className="form-row">
+        <CalendarInput t={t} name="from" label="Важи од" min={year.starts_on} max={year.ends_on} defaultValue={edit.valid_from??year.starts_on}/>
+        <CalendarInput t={t} name="to" label="Важи до" min={year.starts_on} max={year.ends_on} required={false} defaultValue={edit.valid_to??''}/>
+      </div>
+      <div className="actions"><button className="primary" disabled={action.busy}>{t('Сачувај термин')}</button>
+        {edit.id&&<button type="button" disabled={action.busy} onClick={async ()=>{
+          if (await action.send('timetable/remove',{id:edit.id})) setEdit(undefined);
+        }}>{t('Уклони термин')}</button>}
+        <button type="button" onClick={()=>setEdit(undefined)}>{t('Одустани')}</button></div>
+    </form>}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
+
+const dashboardColumns={
+  lessons:['Одељење','Предмет','Датум','Час'],grades:['Одељење','Предмет','Ученик','Број оцена','Најмање'],
+  absences:['Одељење','Ученик','Датум','Час'],requests:['Захтев','Поднет'],
+};
+function Dashboard({t,scope,go}) {
+  const [metric,setMetric]=useState('');
+  const totals=useResource('staff',officeUrl('dashboard',scope));
+  const details=useResource('staff',metric?officeUrl('dashboard',scope,{metric}):null);
+  const detailRows=details.data?.map(row=>{
+    if (metric==='lessons') return [row.label,row.subject,textDate(row.day),row.period_no];
+    if (metric==='grades') return [row.label,row.subject,name(row),row.total,row.required];
+    if (metric==='absences') return [row.label,name(row),textDate(row.day),row.period_no];
+    return [row.kind==='council'?'Поновно отварање полугодишта':row.action==='delete'?'Брисање записа':'Исправка записа',textDate(row.created_at)];
+  })??[];
+  return <>
+    <ResourceStatus t={t} resource={totals}/>
+    {totals.data&&<div className="assignment-grid">{Object.entries(metrics).map(([key,title])=>
+      <button key={key} className="panel office-tile" aria-pressed={metric===key} onClick={()=>setMetric(key)}>
+        <strong>{totals.data[key]}</strong>{t(title)}</button>)}</div>}
+    {metric&&<section className="panel stack"><h2>{t(metrics[metric])}</h2><ResourceStatus t={t} resource={details}/>
+      {details.data&&<Table t={t} headers={dashboardColumns[metric]} rows={detailRows}/>}
+      {metric==='requests'&&<div className="actions"><button onClick={()=>go('changes')}>{t('Захтеви за измену')}</button>
+        <button onClick={()=>go('council-admin')}>{t('Управљање полугодиштима')}</button></div>}
+    </section>}
+  </>;
+}
+
+function Inspection({t,scope,school}) {
+  const resource=useResource('staff',officeUrl('inspection',scope));
+  const action=useOfficeAction(scope,resource.reload);
+  const [reply,setReply]=useState('');
+  return <>
+    <ResourceStatus t={t} resource={resource}/>
+    {resource.data&&school.region&&<form className="panel stack" onSubmit={async event=>{
+      event.preventDefault();const target=event.currentTarget,form=new FormData(target);
+      if (await action.send('inspection',{class:form.get('class'),note:form.get('note')})) target.reset();
+    }}>
+      <h2>{t('Нова напомена са прегледа')}</h2>
+      <Select t={t} name="class" label="Одељење" items={resource.data.classes.map(row=>[row.id,row.label])}/>
+      <Note t={t} required/>
+      <button className="primary" disabled={action.busy}>{t('Упиши напомену')}</button>
+    </form>}
+    {resource.data?.remarks.length===0&&<p>{t('Нема напомена са прегледа.')}</p>}
+    {resource.data?.remarks.map(row=><article className="panel stack" key={row.id}>
+      <h2>{row.label} · {textDate(row.created_at)}</h2><p>{t(row.body)}</p>
+      {row.replies.map(item=><p key={item.id}><strong>{t('Одговор школе')} · {textDate(item.created_at)}</strong><br/>{t(item.body)}</p>)}
+      {(school.coordinator||school.director||school.pedagogue) && (reply===row.id?<form className="stack" onSubmit={async event=>{
+        event.preventDefault();if (await action.send('inspection/reply',{remark:row.id,note:new FormData(event.currentTarget).get('note')})) setReply('');
+      }}><Note t={t} label="Одговор" required/><button className="primary" disabled={action.busy}>{t('Пошаљи одговор')}</button></form>:
+        <button onClick={()=>setReply(row.id)}>{t('Одговори')}</button>)}
+    </article>)}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
+
+function Support({t,scope}) {
+  const students=useResource('staff',officeUrl('support',scope));
+  const [pupil,setPupil]=useState('');
+  const notes=useResource('staff',pupil?officeUrl('support/notes',scope,{student:pupil}):null);
+  const action=useOfficeAction(scope,()=>{students.reload();notes.reload();});
+  const data=students.data;
+  const person=data?.find(row=>row.id===pupil);
+  return <>
+    <ResourceStatus t={t} resource={students}/>
+    {data && <section className="panel stack">
+      <Select t={t} label="Ученици" value={pupil} onChange={event=>setPupil(event.target.value)}
+        items={data.map(row=>[row.id,[name(row),row.label,row.flagged?'За праћење':null].filter(Boolean).join(' · ')])}/>
+      {person&&<p>{t(name(person))} · {t('Ниво ИОП-а')} {person.iop_level??'—'}</p>}
+    </section>}
+    {person&&<section className="panel stack">
+      <h2>{t('Поверљиве белешке')}</h2><ResourceStatus t={t} resource={notes}/>
+      {notes.data&&<Table t={t} headers={['Датум','Белешка']} rows={notes.data.map(row=>[textDate(row.created_at),row.body])}/>}
+      <form className="stack" key={pupil} onSubmit={async event=>{
+        event.preventDefault();const target=event.currentTarget,form=new FormData(target);
+        if (await action.send('support',{student:pupil,flagged:form.has('flagged'),note:form.get('note')})) target.reset();
+      }}>
+        <Note t={t} label="Нова поверљива белешка" required/>
+        <label className="check"><input type="checkbox" name="flagged" defaultChecked={person.flagged}/>{t('Потребно праћење')}</label>
+        <button className="primary" disabled={action.busy}>{t('Сачувај белешку')}</button>
+      </form>
+    </section>}
+    <ActionStatus t={t} action={action}/>
+  </>;
+}
