@@ -124,7 +124,7 @@ test.describe('F12 transfer between schools',() => {
     const parent = apiSession(active.parent,'parent');
     const children = await parentGet(request,parent,'/children',response => response.body?.[0]?.school_name?.includes(t.destination.school) || response.status === 200);
     expect(children.body).toEqual([expect.objectContaining({ id:pupil.id,school_name:one('select name from schools where id=$1',[t.destination.school]).name })]);
-    expect((await parentGet(request,apiSession(disabled.parent,'parent'),'/children',() => true)).body ?? []).toEqual([]);
+    expect((await parentGet(request,apiSession(disabled.parent,'parent'),'/children',response => response.status === 200)).body ?? []).toEqual([]);
     expect(invited.invite).toBeTruthy();
     // The source class teacher no longer reads or grades the pupil.
     expect(await status(call(request,apiSession(t.source.teacher),'GET','/students/' + pupil.id + '/details'))).toBe(404);
