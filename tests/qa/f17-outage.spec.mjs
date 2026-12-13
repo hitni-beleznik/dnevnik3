@@ -265,7 +265,7 @@ test.describe('F17 outage',() => {
     await expectOutbox(page,['applied']);
   });
 
-  test.fail('F17-E15b the offline notice does not claim "saved" before anything was saved [BUG-016]',async ({ page,context,guard }) => {
+  test('F17-E15b the offline notice does not claim "saved" before anything was saved [BUG-016]',async ({ page,context,guard }) => {
     guard.allow(...OUTAGE);
     await teacherSession(context,page);
     await context.setOffline(true);

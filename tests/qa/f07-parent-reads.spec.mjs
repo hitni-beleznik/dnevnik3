@@ -180,7 +180,7 @@ test.describe('F07 parent reads',() => {
     await expect(page.getByLabel(/^Оцена \d, /)).toHaveCount(0);
   });
 
-  test.fail('F07-E10b the expired-session message for a parent does not talk about sending entries [BUG-013]',async ({ page,context,guard }) => {
+  test('F07-E10b the expired-session message for a parent does not talk about sending entries [BUG-013]',async ({ page,context,guard }) => {
     guard.allow(status(401));
     await family(context,page);
     const account = await storedAccount(page,'parent');
@@ -299,12 +299,12 @@ test.describe('F07 parent reads',() => {
     await scan(page,'S18 subject, dark');
   });
 
-  test.fail('F07-E15b every part of the page sits inside a landmark [BUG-011]',async ({ page,context }) => {
+  test('F07-E15b every part of the page sits inside a landmark [BUG-011]',async ({ page,context }) => {
     await family(context,page);
-    await scan(page,'S16 parent home, all rules',{ strict:true });
+    await scan(page,'S16 parent home, all rules');
   });
 
-  test.fail('F07-E15c the page title follows the chosen script [BUG-012]',async ({ page,context }) => {
+  test('F07-E15c the page title follows the chosen script [BUG-012]',async ({ page,context }) => {
     await family(context,page);
     await page.getByRole('button',{ name:'Latinica' }).click();
     await expect(page.getByRole('heading',{ name:'Đorđe Džajić' })).toBeVisible();

@@ -273,7 +273,7 @@ test.describe('F16 „Нисам ја”',() => {
     await scan(page,'S41 security, dark');
   });
 
-  test.fail('F16-E15b the session list says "someone just signed in" only when there is another login [BUG-014]',async ({ page,context }) => {
+  test('F16-E15b the session list says "someone just signed in" only when there is another login [BUG-014]',async ({ page,context }) => {
     await teacherSession(context,page);
     await openSecurity(page);
     await expect(page.getByText('Друга пријава',{ exact:true })).toHaveCount(0);

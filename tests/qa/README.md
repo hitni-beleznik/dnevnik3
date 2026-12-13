@@ -38,16 +38,6 @@ The runner (`run.sh`) follows `deploy/verify.sh`: its own Compose project (`razr
 
 A case that reproduces an open bug is declared with `test.fail()` and carries the bug ID in its title, for example `[BUG-005]`. It counts as passed while the bug exists and fails the run once the bug is fixed. To close a bug: fix it, change `test.fail(` to `test(` in that case and drop the ID from the title.
 
-Three known defects would otherwise fail many unrelated cases, so they are tolerated in one place each, in `support/qa.mjs`, and asserted by one dedicated case:
-
-| list | bug | dedicated case |
-| --- | --- | --- |
-| `KNOWN_A11Y` (`region`) | BUG-011 | F07-E15b |
-| `KNOWN_CONSOLE` (CSP inline style) | BUG-010 | F02-E15b |
-| `PARENT_SECURITY_403` | BUG-002 | F16-E11c |
-
-Empty the list when the bug is fixed.
-
 ## Manual pass
 
 `manual/tour.spec.mjs` walks the README demo (`docker compose up -d --build`, `./deploy/demo-links.sh`) and saves a screenshot of every screen in Cyrillic and Latin to `test-results/qa/manual/`, plus the e-mails from Mailpit and a list of any Cyrillic text left after switching to Latin. It asserts nothing about looks; a person reads the pictures. It changes the demo data (it removes the demo parent and reports the demo teacher's login), so start from a fresh stack.

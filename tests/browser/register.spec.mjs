@@ -66,7 +66,7 @@ test('signed offline lesson and grade reach the guardian through the standby and
     control('stop','-t','1','api-staff');
   }
   try {
-    await expect(page.getByText(mobile?'Сачувано на уређају.':'Сервер тренутно не ради.',{ exact:false })).toBeVisible();
+    await expect(page.getByText(mobile?'Нема везе.':'Сервер тренутно не ради.',{ exact:false })).toBeVisible();
     await page.getByRole('button',{ name:'Упиши час' }).click();
     const dateField = page.locator('.date-field');
     await expect(dateField).toHaveAttribute('lang','sr');

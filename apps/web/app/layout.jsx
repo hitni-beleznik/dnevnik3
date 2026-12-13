@@ -9,7 +9,7 @@ export const metadata = {
 
 export default function Layout({ children }) {
   return <html lang="sr"><body>
-    <div className="demo" id="demo-ribbon">DEMO · Измишљени подаци</div>
+    <div className="demo" id="demo-ribbon" role="region" aria-label="DEMO">DEMO · Измишљени подаци</div>
     {children}
   </body></html>;
 }

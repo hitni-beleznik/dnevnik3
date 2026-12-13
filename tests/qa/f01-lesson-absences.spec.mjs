@@ -365,6 +365,17 @@ test.describe('F01 lesson with absences',() => {
     await expect(badge).toHaveAccessibleName(/1 на чекању/,{ timeout:4000 });
   });
 
+  test('F01-E16 Back begins at the same left edge on lesson and roster screens [BUG-017]',async ({ page,context }) => {
+    await teacherSession(context,page);
+    await openLesson(page);
+    const back = page.getByRole('button',{ name:'Назад' });
+    const lessonLeft = (await back.locator('svg').boundingBox()).x;
+    await back.click();
+    await page.getByRole('button',{ name:'Именик' }).click();
+    const rosterLeft = (await back.locator('svg').boundingBox()).x;
+    expect(lessonLeft).toBeCloseTo(rosterLeft);
+  });
+
   test('F01-N1 wrong role: guardian, coordinator and cross-plane sessions get no class data',async ({ request }) => {
     const data = seedTeacher();
     const guardian = seedGuardian(data.students[0].id);

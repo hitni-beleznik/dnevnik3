@@ -1,7 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useEffect,useId,useRef,useState } from 'react';
 import { ArrowLeft,BookOpen,CalendarDays,Check,ChevronRight,ClipboardList,CloudOff,Plus,Users } from 'lucide-react';
-import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 
 export const name = pupil => pupil.first_name + ' ' + pupil.last_name;
@@ -156,6 +155,20 @@ export function AbsenceList({ t,absences }) {
 export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
   const [value,setValue] = useState(0);
   const [busy,setBusy] = useState(false);
+  const dialog = useRef(null);
+  const trigger = useRef(null);
+  const label = useId();
+  useEffect(() => {
+    const element = dialog.current;
+    if (open && !element.open) {
+      setValue(0);
+      element.showModal();
+    } else if (!open && element.open) {
+      element.close();
+      trigger.current?.focus();
+    }
+  },[open]);
+
   async function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -165,12 +178,19 @@ export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
         value,note:form.get('note') || undefined })) onOpenChange(false);
     } finally { setBusy(false); }
   }
-  return <Dialog.Root open={open} onOpenChange={next => { if (!busy) { onOpenChange(next); if (next) setValue(0); } }}>
-    <Dialog.Trigger className="primary"><Plus size={18}/>{t('Додај оцену')}</Dialog.Trigger>
-    <Dialog.Portal><Dialog.Overlay className="overlay"/><Dialog.Content className="dialog">
-      <Dialog.Title>{t('Нова оцена')}</Dialog.Title>
-      <Dialog.Description>{t(name(student))} · {t(entry.subject)}</Dialog.Description>
-      <form className="stack" onSubmit={submit} onKeyDown={event => {
+  return <>
+    <button className="primary" type="button" ref={trigger} onClick={()=>onOpenChange(true)}>
+      <Plus size={18}/>{t('Додај оцену')}</button>
+    <dialog className="dialog" ref={dialog} aria-labelledby={label} aria-describedby={label+'-details'}
+      onCancel={event => { event.preventDefault(); if (!busy) onOpenChange(false); }}
+      onClick={event => {
+        if (busy || event.target !== event.currentTarget) return;
+        const { left,right,top,bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onOpenChange(false);
+      }}>
+      <h2 id={label}>{t('Нова оцена')}</h2>
+      <p id={label+'-details'}>{t(name(student))} · {t(entry.subject)}</p>
+      {open && <form className="stack" onSubmit={submit} onKeyDown={event => {
         if (/^[1-5]$/.test(event.key) && event.target.type === 'radio') setValue(Number(event.key));
       }}>
         <fieldset><legend>{t('Оцена *')}</legend><div className="picker">
@@ -183,10 +203,10 @@ export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
           <DateField t={t}/></div>
         <label>{t('Напомена')}<textarea name="note" maxLength={300}/></label>
         <div className="actions"><button type="submit" className="primary" disabled={busy || !value}>{t('Сачувај оцену')}</button>
-          <Dialog.Close disabled={busy}>{t('Откажи')}</Dialog.Close></div>
-      </form>
-    </Dialog.Content></Dialog.Portal>
-  </Dialog.Root>;
+          <button type="button" disabled={busy} onClick={()=>onOpenChange(false)}>{t('Откажи')}</button></div>
+      </form>}
+    </dialog>
+  </>;
 }
 
 export function RecordsTabs({ t, grades, absences }) {
@@ -202,5 +222,5 @@ export function RecordsTabs({ t, grades, absences }) {
 
 export function OfflineNotice({ t, serverDown }) {
   return <div className="notice" role="status"><CloudOff size={20}/>
-    <span>{t(serverDown ? 'Сервер тренутно не ради. Ви можете да наставите, све се чува на уређају. Стање: status.razrednik.rs' : 'Сачувано на уређају. Послаће се чим се врати мрежа.')}</span></div>;
+    <span>{t(serverDown ? 'Сервер тренутно не ради. Ви можете да наставите, све се чува на уређају. Стање: status.razrednik.rs' : 'Нема везе. Можете да наставите са радом.')}</span></div>;
 }

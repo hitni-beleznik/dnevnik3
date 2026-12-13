@@ -285,14 +285,9 @@ export async function expectNoSideScroll(page) {
   expect(overflow,'page must not scroll sideways').toBeLessThanOrEqual(1);
 }
 
-// Known accessibility defect (BUG-011): the DEMO ribbon sits outside every landmark, so axe
-// reports `region` on every screen. The rule is switched off in the per-screen scans and the
-// dedicated case F07-E15b is marked test.fail() with the bug ID. Empty this list when it is fixed.
-export const KNOWN_A11Y = ['region'];
-
 /** axe scan of the current screen: WCAG 2.x A and AA plus axe best practices. */
-export async function scan(page,screen,{ strict = false } = {}) {
-  const result = await new AxeBuilder({ page }).disableRules(strict ? [] : KNOWN_A11Y).analyze();
+export async function scan(page,screen) {
+  const result = await new AxeBuilder({ page }).analyze();
   const summary = result.violations.map(violation => violation.id + ' (' + violation.impact + '): ' +
     violation.nodes.map(node => {
       const contrast = node.any.find(check => check.id === 'color-contrast')?.data;
@@ -301,15 +296,8 @@ export async function scan(page,screen,{ strict = false } = {}) {
   expect(summary,'axe violations on ' + screen).toEqual([]);
 }
 
-// Known console defect (BUG-010): opening the grade dialog makes the browser block an inline
-// style under the page's own CSP and log an error. It is tolerated in the general guard and
-// asserted by the dedicated case F02-E15b (test.fail). Empty this list when it is fixed.
-//
-// Also tolerated (to-check item TC-01, not a filed bug): right after a parent signs in, the first
-// reads can reach the standby before the new session has replicated and answer 401 once or twice;
-// the app retries by itself.
+// TC-01: an initial parent read can reach the standby before the new session.
 export const KNOWN_CONSOLE = [
-  /Applying inline style violates the following Content Security Policy/,
   /status of 401 \(Unauthorized\) @ \/papi\/v1\/(children|notification-prefs)/,
 ];
 
@@ -337,7 +325,6 @@ export const test = base.extend({
       allow:(...patterns) => { allowed.push(...patterns); },
       watchContext,
       problems:() => problems.filter(problem => ![...allowed,...KNOWN_CONSOLE].some(pattern => pattern.test(problem))),
-      knownProblems:() => problems.filter(problem => KNOWN_CONSOLE.some(pattern => pattern.test(problem))),
     };
     await use(guard);
     // Evidence for the bug report: what the screen looked like at the end of a case that reproduces a bug.

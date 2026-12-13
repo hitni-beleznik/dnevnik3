@@ -323,12 +323,12 @@ test.describe('F02 grade',() => {
     await scan(page,'S05 roster, dark');
   });
 
-  test.fail('F02-E15b opening the grade dialog logs no console error [BUG-010]',async ({ page,context,guard }) => {
+  test('F02-E15b opening the grade dialog logs no console error [BUG-010]',async ({ page,context,guard }) => {
     await teacherSession(context,page);
     await openCard(page,PUPIL);
     await page.getByRole('button',{ name:'Додај оцену' }).click();
     await expect(page.getByRole('dialog',{ name:'Нова оцена' })).toBeVisible();
-    expect(guard.knownProblems(),'console must stay clean').toEqual([]);
+    expect(guard.problems(),'console must stay clean').toEqual([]);
   });
 
   test('F02-N1 wrong role: guardian and coordinator cannot read a pupil card',async ({ request }) => {

@@ -22,6 +22,7 @@ function useText() {
   const [latin,setLatin] = useState(false);
   useEffect(() => { setLatin(localStorage.getItem('dnevnik-script') === 'latin'); },[]);
   useEffect(() => {
+    document.title = latin ? 'Razrednik' : 'Разредник';
     document.documentElement.lang = latin ? 'sr-Latn' : 'sr';
     document.querySelector('#demo-ribbon').textContent = latin ? 'DEMO · Izmišljeni podaci' : 'DEMO · Измишљени подаци';
   },[latin]);
@@ -262,7 +263,7 @@ export default function Register() {
               db.state.delete('account:parent');
               setAccount(undefined);
               goHome();
-              setMessage(messages.session_required);
+              setMessage('Пријава је истекла. Пријавите се поново.');
             }}/> :
             view==='sync' ? <SyncPanel t={t} outbox={outbox} onBack={()=>back({ view:'home' })} refresh={refresh}/> :
             !snapshot ? <p className="muted">{t('Преузимање одељења…')}</p> :
@@ -394,7 +395,7 @@ function Security({ t,plane,account,onBack,logout,onClosed }) {
       <button onClick={logout}><LogOut size={17}/>{t('Одјави се')}</button></div>
     {status && <div className="notice" role="status">{t(status)}</div>}
     <section className="panel">
-      <div className="split"><div><h2>{t('Пријаве')}</h2><p className="muted">{t('Неко се управо пријавио на ваш налог. Ако то нисте ви, притисните „Нисам ја“.')}</p></div>
+      <div className="split"><div><h2>{t('Пријаве')}</h2><p className="muted">{t('Ако не препознајете неку пријаву, притисните „Нисам ја“.')}</p></div>
         <button className="danger" onClick={()=>closeAccess(true)}>{t('Нисам ја')}</button></div>
       <ul className="timeline always">{sessions.map(session=><li key={session.id}><Smartphone size={20}/>
         <div><strong>{t(session.label ?? 'Уређај')}</strong><small>{displayTimestamp(session.created_at)}</small></div>
