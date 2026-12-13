@@ -32,6 +32,7 @@ export function oidcProvider(env,origin) {
   const key=createPublicKey(Buffer.from(env.D3_EID_PUBLIC_KEY,'base64'));
   if (key.asymmetricKeyType!=='rsa'||key.asymmetricKeyDetails.modulusLength<2048) throw new Error('eid_rsa_key_required');
   return {
+    id:'oidc:'+hash(issuer).toString('hex'),
     authorization({state,verifier,nonce}) {
       const url=new URL(auth);
       const params={client_id:client,redirect_uri:redirect,response_type:'code',scope:'openid',
@@ -85,6 +86,12 @@ export function eidRoutes(app,prefix,{security,origin,redis,db}) {
   const enabled=process.env.D3_EID_ENABLED==='1';
   const base=prefix+'/auth/eid';
   app.get(base,noInput,async ()=>({enabled}));
+  app.get(base+'/link',noInput,req=>security.run(req,async client=>
+    (await client.query('select app.account_eid() as linked_at')).rows[0],{credential:true}));
+  app.delete(base+'/link',body(z.strictObject({}).default({})),req=>security.run(req,async client=>{
+    await client.query('select app.unlink_account_eid()');
+    return {linked_at:null};
+  },{credential:true,write:true}));
   if (!enabled) return;
   const provider=oidcProvider(process.env,origin);
   const credential={credential:true,write:true};
@@ -113,8 +120,15 @@ export function eidRoutes(app,prefix,{security,origin,redis,db}) {
       {keys:['eid:'+state],arguments:[browserHash]}));
     if (!flow) throw denied();
     const key=Buffer.from(publicKey,'base64url');
-    if (!verify('sha256',Buffer.from(state),deviceKey(key),rawToDer(Buffer.from(proof,'base64url')))) throw denied();
-    const identity=await provider.identity(code,flow);
+    const recordFailure=()=>db.auth.query("insert into login_events(method,status,ip_hash) values('eid','failure',$1)",[hash(req.ip)]);
+    let identity;
+    try {
+      if (!verify('sha256',Buffer.from(state),deviceKey(key),rawToDer(Buffer.from(proof,'base64url')))) throw denied();
+      identity=await provider.identity(code,flow);
+    } catch {
+      if (!flow.session) await recordFailure();
+      throw denied();
+    }
     if (flow.session) return security.run(req,async (client,[session])=>{
       if (session!==flow.session) throw denied();
       await client.query('select app.link_eid($1,$2)',[session,identity]);
@@ -123,22 +137,25 @@ export function eidRoutes(app,prefix,{security,origin,redis,db}) {
 
     const session=randomUUID(),secret=randomToken(),lifetime=7200;
     const expiresAt=new Date(Date.now()+(lifetime-30)*1000);
-    const user=await transaction(db.auth,async client=>{
+    const result=await transaction(db.auth,async client=>{
       const {rows:[account]}=await client.query('select app.eid_account($1) as id',[identity]);
-      if (!account.id) throw denied();
+      if (!account.id) return;
       await client.query('select app.lock_account($1)',[account.id]);
-      if ((await client.query('select app.eid_account($1) as id',[identity])).rows[0].id!==account.id) throw denied();
-      await client.query('select app.open_device_session($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-        [account.id,device,key,'еИД пријава',session,hash(secret),'staff',expiresAt,hash(req.ip)]);
+      if ((await client.query('select app.eid_account($1) as id',[identity])).rows[0].id!==account.id) return;
+      const {rows:[login]}=await client.query('select * from app.open_eid_session($1,$2,$3,$4,$5,$6,$7,$8)',
+        [account.id,device,key,session,hash(secret),expiresAt,hash(req.ip),provider.id]);
       await client.query("select app.begin_credential_request($1,$2,'staff')",[session,secret]);
-      await client.query('update sessions set shared=true where id=$1',[session]);
       await client.query("insert into login_events(user_id,device_id,method,status,ip_hash) values($1,$2,'eid','success',$3)",
-        [account.id,device,hash(req.ip)]);
+        [account.id,login.device,hash(req.ip)]);
       await client.query('select app.queue_login_alert($1)',[session]);
-      return account.id;
+      return {user:account.id,device:login.device,sequence:Number(login.sequence),newDevice:login.fresh};
     });
+    if (!result) {
+      await recordFailure();
+      throw denied();
+    }
     await redis.multi().set('shared:'+session,'1',{EX:lifetime}).set('active:'+session,'1',{EX:600}).exec();
     security.setCookie(reply,session,secret,lifetime-30);
-    return {user,session,device,shared:true,newDevice:true,expiresAt};
+    return {...result,session,shared:true,expiresAt};
   });
 }

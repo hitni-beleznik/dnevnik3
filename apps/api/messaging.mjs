@@ -20,6 +20,9 @@ export function messageRoutes(app,prefix,{ security,plane }) {
     security.run(req,client => handler(client,req.body),{ write:true }));
 
   get('/students/:id/messages',params(['id']),async (client,req) => {
+    const pupilTable=parent?'parent_students':'students';
+    const {rowCount}=await client.query(`select id from ${pupilTable} where id=$1`,[req.params.id]);
+    if (!rowCount) throw new Failure(404,'student_unavailable');
     const { rows:contacts } = await client.query('select * from app.message_contacts($1) order by display_name',[req.params.id]);
     const { rows:list } = await client.query(`
       select id,school_id,${parent ? 'staff_user_id' : 'parent_user_id'} as recipient,closed_at

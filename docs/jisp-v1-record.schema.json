@@ -104,6 +104,17 @@
             "transfer",
             "repeat"
           ]
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -176,6 +187,17 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "subjectCode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -255,6 +277,11 @@
               "type": "null"
             }
           ]
+        },
+        "issuerSchool": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
       "required": [
@@ -267,6 +294,41 @@
         "status",
         "duplicateOf",
         "cancels"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "class"
+        },
+        "class": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "grade": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z0-9_-]{1,24}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "class",
+        "grade"
       ],
       "additionalProperties": false
     }

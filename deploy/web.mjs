@@ -1,9 +1,12 @@
+import { assertRuntimeMode } from '../packages/domain/test-switches.mjs';
 import { createServer,request as upstreamRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { apiBodyLimit, jispBodyLimit, photoBodyLimit, apiCsp, securityHeaders, sessionCookie } from '../packages/domain/headers.mjs';
 import { requestPath, staticFile } from './static.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+
+assertRuntimeMode();
 
 const root = await realpath(fileURLToPath(new URL('../apps/web/out/',import.meta.url)));
 const index = await readFile(await staticFile(root, '/'),'utf8');

@@ -427,8 +427,10 @@ export default function Register() {
           {eid.data?.enabled&&!link&&<button disabled={busy} onClick={()=>startEid('login')
             .catch(()=>setMessage('еИД пријава није доступна.'))}>{t('Пријави ме преко еИД')}</button>}
           {plane==='staff'&&!link&&<FallbackForm t={t} busy={busy} onSignIn={signIn}/>}
-          <details><summary>{t('Телефон без Google услуга')}</summary>
-            <p>{t('У подешавањима телефона изаберите управљач приступним кључевима. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
+          <details className="sign-in-help"><summary>{t('Телефон без Google услуга')}</summary>
+            <p>{t('У подешавањима телефона изаберите управљач приступним кључевима, на пример Proton Pass. Затим се вратите овде и изаберите кључ или сачувајте нови.')}</p>
+          </details>
+          <details className="sign-in-help"><summary>{t('Приступни кључеви у Google Password Manager-у')}</summary>
             <p>{t('Ако Google Password Manager прикаже „Your passkeys aren’t unlocked”, опција „Reset passkeys” брише приступне кључеве сачуване на том Google налогу. Изаберите је само ако тамо немате друге кључеве.')}</p>
             <p>{t('Ако већ имате кључеве, у подешавањима Android телефона отворите Лозинке, приступни кључеви и налози → Жељена услуга и изаберите Proton Pass или Bitwarden.')}</p>
           </details>
@@ -457,7 +459,7 @@ export default function Register() {
               }
             }}/> :
             ['region','national','national-calendar','codebooks','school-codebooks'].includes(view) ?
-              <Oversight key={view} t={t} view={view} navigate={navigate} onBack={homeBack} context={context}
+              <Oversight key={view} t={t} latin={latin} view={view} navigate={navigate} onBack={homeBack} context={context}
                 school={allSchools.find(item=>item.id===context.school)}/> :
             (view==='office'||view.startsWith('office-')) ? <SchoolOffice t={t} view={view} navigate={navigate} onBack={homeBack} context={context} resource={officeResource} latin={latin}/> :
             view==='consultations' ? <Consultations t={t} onBack={homeBack}/> :
@@ -583,15 +585,18 @@ function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
   const [sessions,setSessions] = useState([]);
   const [devices,setDevices] = useState([]);
   const [alerts,setAlerts] = useState([]);
+  const [eidLink,setEidLink] = useState(null);
   const [status,setStatus] = useState('');
   const push = usePush(plane,account.session,!account.shared);
   const refresh = useCallback(async () => {
     try {
-      const [list,hardware,notices] = await Promise.all([api(plane,'/me/sessions'),api(plane,'/me/devices'),
-        plane==='staff' ? api(plane,'/notifications') : Promise.resolve([])]);
-      setSessions(list); setDevices(hardware); setAlerts(notices.filter(item=>['login_alert','security_incident','transfer_guardian_disabled','class_teacher_changed'].includes(item.kind)));
+      const [list,hardware,notices,link] = await Promise.all([api(plane,'/me/sessions'),api(plane,'/me/devices'),
+        plane==='staff' ? api(plane,'/notifications') : Promise.resolve([]),
+        eid ? api('staff','/auth/eid/link') : Promise.resolve(null)]);
+      setEidLink(link);
+      setSessions(list); setDevices(hardware); setAlerts(notices.filter(item=>['login_alert','eid_linked','security_incident','transfer_guardian_disabled','class_teacher_changed'].includes(item.kind)));
     } catch { setStatus('Подаци о пријавама тренутно нису доступни.'); }
-  },[plane]);
+  },[plane,eid]);
   useEffect(()=>{ refresh(); },[refresh]);
 
   async function revoke(path,body) {
@@ -635,8 +640,14 @@ function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
       <button disabled={push.busy} onClick={push.toggle}>
         {t(push.on ? 'Искључи обавештења о пријави' : 'Укључи обавештења о пријави')}</button></section>}
     {eid&&!account.shared&&<section className="panel stack"><h2>{t('Електронски идентитет')}</h2>
-      <button onClick={()=>startEid('link').catch(()=>setStatus('За повезивање еИД пријавите се приступним кључем.'))}>
-        {t('Повежи еИД са налогом')}</button>
+      {eidLink?.linked_at ? <>
+        <p>{t('еИД повезан')} · {displayTimestamp(eidLink.linked_at)}</p>
+        <button onClick={async ()=>{
+          try { setEidLink(await api('staff','/auth/eid/link',{method:'DELETE'}));setStatus('еИД је уклоњен.'); }
+          catch { setStatus('Промена није сачувана. Покушајте поново.'); }
+        }}>{t('Уклони еИД')}</button>
+      </> : <button onClick={()=>startEid('link').catch(()=>setStatus('За повезивање еИД пријавите се приступним кључем.'))}>
+        {t('Повежи еИД са налогом')}</button>}
     </section>}
     {plane==='staff'&&!account.shared&&<FallbackSetup t={t}/>}
     <QuietHours t={t} plane={plane}/>
@@ -646,6 +657,7 @@ function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
       <ul className="timeline always">{alerts.map((alert,index)=><li key={index}><Bell size={18}/>
         <div>{t({
           login_alert:'Пријава са новог уређаја',
+          eid_linked:'еИД повезан',
           security_incident:'Пријављен је безбедносни догађај. Проверите приступ налогу.',
           transfer_guardian_disabled:'Приликом премештаја утврђен је онемогућен приступ старатеља.',
           class_teacher_changed:'Промењен је разредни старешина.',

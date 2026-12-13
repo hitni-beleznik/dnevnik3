@@ -127,7 +127,7 @@ export function Table({t,headers,rows,empty='Нема записа.'}) {
 }
 
 const csvKinds = {
-  classes:['Одељења','label,grade,shift'],subjects:['Предмети из шифарника','code'],
+  classes:['Одељења','label,grade,shift,profile'],subjects:['Предмети из шифарника','code'],
   staff:['Запослени','first,last,email,workload'],pupils:['Ученици','first,last,class,roll'],
   guardians:['Родитељи и старатељи','first,last,class,email'],groups:['Групе','class,name'],
   members:['Чланови група','class,group,first,last,from,to'],assignments:['Задужења наставника','class,subject,teacher,group'],
@@ -136,7 +136,7 @@ const csvKinds = {
 const reportLabels = { proposed:'Предлог чека одобрење директора',calendar_term_locked:errors.calendar_term_locked,
   calendar_recorded_lessons:errors.calendar_recorded_lessons,create:'Нови запис',update:'Измена',renew:'Обнова позива',unchanged:'Већ уписано',invalid_input:'Неисправна вредност',
   register_roll_taken:errors.register_roll_taken,timetable_conflict:'Преклапање у распореду',register_rule:'Проверите ограничења записа',record_conflict:'Подаци се разликују од постојећег записа',
-  ambiguous_match:'Пронађено је више особа или записа',codebook_code:'Шифра није у шифарнику',class_unavailable:'Одељење није пронађено',
+  ambiguous_match:'Пронађено је више особа или записа',codebook_code:'Шифра није у шифарнику',codebook_profile_unavailable:'Профил није у усвојеном шифарнику',class_unavailable:'Одељење није пронађено',
   group_unavailable:'Група није пронађена',student_unavailable:'Ученик није пронађен',teacher_unavailable:'Наставник није пронађен',
   assignment_unavailable:'Задужење није пронађено',subject_unavailable:'Предмет није пронађен' };
 

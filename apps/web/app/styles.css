@@ -272,13 +272,14 @@ body:has(.dialog[open]) { overflow:hidden; }
 .m4-data dd { margin:0; }
 .document-download { min-height:44px; display:inline-flex; align-items:center; }
 .records .tabs { flex-wrap:wrap; }
-.school-context { position:relative; min-width:0; }
-.context-button { max-width:min(38vw,320px); text-align:start; overflow-wrap:anywhere; }
+.school-context { position:relative; min-width:0; margin-inline-start:8px; }
+.context-button { max-width:min(38vw,320px); text-align:start; justify-content:flex-start; }
+.context-button span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-options { position:absolute; inset:100% auto auto 0; z-index:12; width:min(340px,90vw); box-shadow:0 10px 24px #16182533; }
 .context-options select { min-width:0; }
 @media (max-width:640px) {
   .school-context { position:static; flex:1; }
-  .context-button { width:100%; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.72rem; line-height:1.15; padding:4px; }
+  .context-button { width:100%; min-width:0; max-width:100%; font-size:.72rem; line-height:1.15; padding:4px; }
   .context-options { position:absolute; inset:100% 12px auto; width:auto; }
 }
 .m4-page .office-table :is(th,td) { white-space:normal; }
@@ -300,3 +301,9 @@ body:has(.dialog[open]) { overflow:hidden; }
 .m5-oversight .office-table { table-layout:fixed; overflow-wrap:anywhere; }
 .m5-oversight .office-table td { font-variant-numeric:tabular-nums; }
 .m5-oversight textarea { width:100%; min-width:0; }
+
+.sign-in-help p { margin-block:12px; }
+
+@media (max-width:360px) {
+  .top-inner .sync span { display:none; }
+}

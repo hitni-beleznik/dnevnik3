@@ -2,13 +2,18 @@ import { z } from 'zod';
 import { uuid } from '../../packages/domain/write.mjs';
 import { body,noInput,params,query } from './routes.mjs';
 import { Failure } from './request.mjs';
+import { translate } from '../../packages/domain/serbian.mjs';
 import { codebook } from '../../packages/domain/codebook.mjs';
 
 const level=z.enum(['primary','secondary','other']);
 const period=z.strictObject({year:uuid,term:z.enum(['1','2'])});
-const filters=period.extend({level:level.optional(),city:z.string().min(1).max(160).optional(),format:z.enum(['csv']).optional()});
+const filters=period.extend({level:level.optional(),city:z.string().min(1).max(160).optional(),format:z.enum(['csv']).optional(),script:z.enum(['cyrl','latn']).optional()});
 const metrics=['pupils','logged','planned','under_minimum','unjustified','closed','classes','pending_exams','open_remarks'];
 const schoolMetrics=['name','level','city',...metrics];
+const headers=['Школа','Врста школе','Општина','Ученици','Уписани часови','Планирани часови',
+  'Ученици са премало оцена','Неоправдани изостанци','Закључена одељења','Одељења',
+  'Испити на чекању','Примедбе без одговора'];
+const levels={primary:'Основна',secondary:'Средња',other:'Друга'};
 
 function csvCell(value) {
   const raw=String(value??'');
@@ -22,10 +27,16 @@ export function oversightRoutes(app,prefix,{security}) {
   get('',noInput,async client=>(await client.query('select app.oversight_context() as context')).rows[0].context);
   get('/region/:region',params(['region'],filters),async (client,req,reply)=>{
     const {region}=req.params;
-    const {year,term,level,city,format}=req.query;
+    const {year,term,level,city,format,script}=req.query;
     const {rows:[result]}=await client.query('select app.regional_overview($1,$2,$3,$4,$5) as schools',[region,year,term,level,city]);
-    if (format==='csv') return reply.type('text/csv; charset=utf-8').header('content-disposition','attachment; filename="dnevnik-region.csv"')
-      .send([schoolMetrics.map(csvCell).join(','),...result.schools.map(row=>schoolMetrics.map(key=>csvCell(row[key])).join(','))].join('\r\n'));
+    if (format==='csv') {
+      const t=script==='latn'?translate:value=>value;
+      const lines=[headers.map(value=>csvCell(t(value))).join(','),...result.schools.map(row=>
+        schoolMetrics.map(key=>csvCell(key==='level'?t(levels[row.level]):row[key]===null&&metrics.includes(key)?'< 5':
+          typeof row[key]==='string'?t(row[key]):row[key])).join(','))];
+      return reply.type('text/csv; charset=utf-8').header('content-disposition','attachment; filename="dnevnik-region.csv"')
+        .send('\uFEFF'+lines.join('\r\n'));
+    }
     return result;
   });
   get('/region/:region/school/:school',params(['region','school'],period),async (client,req)=>{
@@ -47,7 +58,8 @@ export function oversightRoutes(app,prefix,{security}) {
     const {rows:versions}=await client.query(`select id,version,entries,published_at
       from app.year_codebooks where year_id=$1 order by published_at desc,id`,[year]);
     const {rows:[adopted]}=await client.query('select version_id from app.school_codebooks where (school_id,year_id)=($1,$2)',[school,year]);
-    return {versions,adopted:adopted?.version_id??null};
+    const {rows:[period]}=await client.query('select starts_on>current_date as future from school_years where id=$1',[year]);
+    return {versions,adopted:adopted?.version_id??null,future:period?.future??false};
   });
   app.post(base+'/codebooks',body(z.strictObject({year:uuid,version:z.string().trim().min(1).max(40),entries:codebook})),
     req=>security.run(req,async client=>(await client.query('select app.publish_year_codebook($1,$2,$3) as id',

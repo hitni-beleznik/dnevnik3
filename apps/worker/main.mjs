@@ -1,3 +1,4 @@
+import { assertRuntimeMode } from '../../packages/domain/test-switches.mjs';
 import { documentTasks } from './documents.mjs';
 import { importTasks } from './imports.mjs';
 import { mailTasks } from './mail.mjs';
@@ -13,6 +14,8 @@ import { approvedPushEndpoint } from '../api/parent.mjs';
 const db = pool(process.env.JOBS_DB, 4);
 const importDb = pool(process.env.IMPORT_DB,1);
 const queueDb = pool(process.env.QUEUE_DB,1);
+assertRuntimeMode();
+
 const redis = createClient({ url:process.env.REDIS_URL });
 redis.on('error', () => console.error('worker_valkey_error'));
 await redis.connect();
@@ -122,6 +125,7 @@ async function deadLetter(connection,key,task,attempts) {
 }
 const tasks = {
   signatures,anchors,notifications,expire:() => db.query('select app.expire_transfers()'),
+  oversight:() => db.query('select app.refresh_oversight()'),
   imports:importTasks(db,importDb),
   documents:documentTasks(db),
   mail:mailTasks(db,deadLetter),

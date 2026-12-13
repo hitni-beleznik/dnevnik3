@@ -11,10 +11,10 @@ const grade = z.coerce.number().int().min(1).max(8);
 const shift = z.enum(['A','B']).transform(value=>value==='A'?'morning':'afternoon');
 const optional = schema => z.preprocess(value=>value || undefined,schema.optional());
 const identity={ job:optional(label),birth_date:optional(date) };
-const optionalHeaders = { pupils:Object.keys(identity),guardians:[...Object.keys(identity),'guardian_first','guardian_last'],members:Object.keys(identity) };
+const optionalHeaders = { classes:['profile'],pupils:Object.keys(identity),guardians:[...Object.keys(identity),'guardian_first','guardian_last'],members:Object.keys(identity) };
 export const importKinds = ['classes','subjects','staff','pupils','guardians','groups','members','assignments','timetable','calendar'];
 const formats = {
-  classes:{ label,grade,shift },
+  classes:{ label,grade,shift,profile:optional(z.string().regex(/^[A-Z0-9_-]{1,24}$/u)) },
   subjects:{ code:label },
   staff:{ first:label,last:label,email,workload:z.coerce.number().min(0).max(100) },
   pupils:{ first:label,last:label,class:label,roll:z.coerce.number().int().min(1).max(999),...identity },
@@ -141,14 +141,14 @@ function assignmentParts({subjects,staff,groups},room,input) {
 async function loadReferences(client,{school,year},kind) {
   const references={};
   if (Object.hasOwn(formats[kind],'class') || kind==='classes') {
-    references.rooms=(await client.query('select id,label,grade_level,shift from classes where school_id=$1 and school_year_id=$2',
+    references.rooms=(await client.query('select c.id,c.label,c.grade_level,c.shift,p.code as profile from classes c left join programs p on p.id=c.program_id where c.school_id=$1 and c.school_year_id=$2',
       [school,year])).rows;
   }
   if (Object.hasOwn(formats[kind],'group') || kind==='groups') {
     references.groups=(await client.query('select id,class_id,name from class_groups where school_id=$1',[school])).rows;
   }
   if (['subjects','assignments','timetable'].includes(kind)) {
-    references.subjects=(await client.query('select id,name,short_name from subjects where school_id=$1',[school])).rows;
+    references.subjects=(await client.query('select id,name,short_name,codebook_code from subjects where school_id=$1',[school])).rows;
   }
   if (['staff','assignments','timetable'].includes(kind)) {
     references.staff=(await client.query(`select *,roles && '{teacher,class_teacher}'::member_role[] as teaches
@@ -179,10 +179,15 @@ export async function saveWorkload(client,{school,user,workload,starts}) {
 }
 
 const batchStatements={
-  classes:`insert into classes(school_id,school_year_id,label,grade_level,shift)
-    select $1,$2,r.label,r.grade,r.shift from jsonb_to_recordset($3) r(label text,grade smallint,shift shift_kind)`,
-  subjects:`insert into subjects(school_id,name,short_name,graded_numerically)
-    select $1,r.name,r.short,r.numeric from jsonb_to_recordset($2) r(name text,short text,numeric boolean)`,
+  classes:`insert into classes(school_id,school_year_id,label,grade_level,shift,program_id)
+    select $1,$2,r.label,r.grade,r.shift,app.class_program($1,$2,r.grade,r.profile)
+    from jsonb_to_recordset($3) r(label text,grade smallint,shift shift_kind,profile text)
+    on conflict (school_id,school_year_id,label) do update set program_id=excluded.program_id
+      where classes.grade_level=excluded.grade_level and classes.shift=excluded.shift
+        and classes.program_id is distinct from excluded.program_id`,
+  subjects:`insert into subjects(school_id,name,short_name,graded_numerically,codebook_code)
+    select $1,r.name,r.short,r.numeric,r.code from jsonb_to_recordset($2) r(name text,short text,numeric boolean,code text)
+    on conflict (school_id,name) do update set codebook_code=excluded.codebook_code where subjects.codebook_code is null`,
   groups:`insert into class_groups(school_id,class_id,name)
     select $1,r.class_id,r.name from jsonb_to_recordset($2) r(class_id uuid,name text)`,
   assignments:`insert into teaching_assignments(school_id,class_id,subject_id,teacher_id,group_id)
@@ -197,16 +202,21 @@ function batchRecord(kind,input,refs) {
       if (matches.length) {
         const existing=unique(matches,'class_unavailable');
         if (existing.grade_level!==input.grade || existing.shift!==input.shift) bad('record_conflict');
+        if (input.profile&&input.profile!==existing.profile) {
+          existing.profile=input.profile;
+          return {...input,label:existing.label};
+        }
         return;
       }
-      refs.rooms.push({label:input.label,grade_level:input.grade,shift:input.shift});
+      refs.rooms.push({label:input.label,grade_level:input.grade,shift:input.shift,profile:input.profile});
       return input;
     }
     case 'subjects': {
       const item=refs.codebook.get(input.code);
       if (!item) bad('codebook_code');
-      if (refs.subjects.some(row=>row.name===item.name)) return;
-      const subject={...item,short:item.short??item.code,short_name:item.short??item.code};
+      const existing=refs.subjects.find(row=>row.name===item.name || row.codebook_code===item.code);
+      if (existing?.codebook_code) return;
+      const subject={...item,short:item.short??item.code,short_name:item.short??item.code,codebook_code:item.code};
       refs.subjects.push(subject);
       return subject;
     }
@@ -315,7 +325,7 @@ async function applyRow(client,scope,kind,input,refs) {
 
 function rowError(error) {
   if (!(error instanceof Failure) && !['23503','23505','23514','23P01','42501'].includes(error.code)) throw error;
-  if (error.code==='23514' && error.message.startsWith('calendar_')) return error.message;
+  if (error.code==='23514' && /^(calendar|codebook)_/.test(error.message)) return error.message;
   return error.publicCode ?? (error.code==='23P01'?'timetable_conflict':'register_rule');
 }
 

@@ -121,6 +121,13 @@ export function Documents({t,scope,school,latin}) {
               <button disabled={action.busy}>{t('Потврди поништавање')}</button>
             </form>:<button onClick={()=>setCancel(row.id)}>{t('Поништи документ')}</button>)}
         </div>])}/>
+      {resource.data.importedDocuments?.length>0&&<>
+        <h3>{t('Документи издати у другој школи')}</h3>
+        <Table t={t} headers={['Серијски број','Ученик','Документ','Датум','Стање']}
+          rows={resource.data.importedDocuments.map(row=>[
+            row.serial_no,row.name,forms[row.form_type],displayDate(row.issued_at),row.status==='cancelled'?'Поништен':'Издат',
+          ])}/>
+      </>}
     </section>}
   </div>;
 }

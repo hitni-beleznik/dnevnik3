@@ -1,3 +1,4 @@
+import { assertRuntimeMode } from '../../packages/domain/test-switches.mjs';
 import { enforceRouteSchemas,noInput } from './routes.mjs';
 import { planeOrigin } from '../../packages/domain/deployment.mjs';
 import { apiBodyLimit, apiCsp, securityHeaders } from '../../packages/domain/headers.mjs';
@@ -17,6 +18,8 @@ import { eidRoutes } from './m5-eid.mjs';
 import { jispRoutes } from './m5-jisp.mjs';
 import { oversightRoutes } from './m5-oversight.mjs';
 import { syncRoutes } from './sync.mjs';
+
+assertRuntimeMode();
 
 const plane = process.env.PLANE;
 if (!['staff','parent'].includes(plane)) throw new Error('PLANE must be staff or parent');
@@ -60,7 +63,7 @@ app.setErrorHandler((error,request,reply) => {
     return reply.code(401).send({ error:'session_or_invite_invalid' });
   }
   if (error.code === '42501') return reply.code(403).send({ error:'permission_denied' });
-  if (error.code==='23514' && /^(calendar|rollback|recovery|timetable)_[a-z_]+$/.test(error.message))
+  if (error.code==='23514' && /^(calendar|rollback|recovery|timetable|codebook)_[a-z_]+$/.test(error.message))
     return reply.code(409).send({error:error.message});
   if (error.code==='23514' && ['register_job_exists','register_job_transfer','register_roll_taken','transfer_source_entries','hardware_address_required','hardware_request_expired'].includes(error.message))
     return reply.code(409).send({error:error.message});

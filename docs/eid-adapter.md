@@ -7,3 +7,9 @@ Linking requires an authenticated personal-device passkey session. It records a 
 The qualified certificate adapter accepts a TLS peer certificate from an authenticated TLS socket. A deployment must supply certificate policy, revocation and subject mapping checks. The normal web proxy exposes no certificate login endpoint. The adapter does not take a certificate or identity from caller-supplied forwarding headers.
 
 An ITE deployment would need an approved application and registered redirects, designated test and production issuers, agreed assurance and subject mapping, a key rollover and incident process, and approval for any dedicated qualified-certificate listener and trust store. The stock demo keeps eID off. `QA_EID=1 pnpm qa m5` starts the mock on the isolated QA stack and uses an ephemeral RSA key.
+
+The security screen shows the date of the link and offers `Уклони еИД`. An explicit
+revocation of the linking session removes its link. The eID account and provider
+reuse one device row. A new successful eID sign-in on that row replaces any existing
+eID session and rotates the key. Refused sign-ins after the provider flow starts
+are recorded as eID failures, without storing the provider subject.

@@ -101,3 +101,29 @@ Rendering fails if Chromium cannot start with its sandbox. [Playwright Docker sa
 Compose builds demo images by default. To build a production image use `D3_BUILD=production`
 at build time. The image contains the watermark decision, so changing a running container's
 environment cannot change it.
+
+## Oversight disclosure
+
+Ministry region cells and regional per-school cells publish zero and mask positive pupil
+outcomes of one through four as „< 5”. A pupil subset is also masked if subtracting it
+from the pupil count would reveal a positive complement of one through four. A zero
+complement is published. Counts of classes, closed classes, lessons and remarks are
+operational counts and always publish. Absence and pending-exam totals count events.
+They also require support from at least five distinct pupils when positive. A pupil
+with several contributing records or enrolments in a region counts once for support.
+
+A national total is published if it is zero or at least five. When exactly one region
+is masked for a metric, the next smallest eligible region is also masked. The order
+uses the value and then the region ID. Eligible positive cells come first, with
+a populated region's zero as a fallback. A region with no schools has structural
+zeros and never participates in secondary suppression. Each school year and term is
+released independently.
+
+The worker updates term-to-date snapshots in the daily school rollup and refreshes
+affected region aggregates. Changes are picked up asynchronously. Both oversight
+read endpoints use the rollups. To enforce the 500 ms database budget on the capped
+synthetic fixture, set `D3_BELGRADE_SEED=1` for `pnpm verify`. Use
+`D3_BELGRADE_SCALE=4` to generate the full volume, or the default scale of one to
+record every fourth teaching day and proportionately fewer marks and absences.
+The benchmark reconnects before each first call and runs seven more on that
+connection.

@@ -5,13 +5,15 @@ import { api } from './client.mjs';
 
 const outcomes={
   ready:'Провера је завршена. Можете да увезете записе.',
-  imported:'Размена је сачувана у архиви школе.',
+  imported:'Записи су увезени у регистар школе.',
   already_imported:'Ова размена је већ сачувана.',
   target_not_empty:'Изабрана година већ има уписе или сачувану размену.',
   year_mismatch:'Школска година у датотеци се не поклапа са изабраном годином.',
   invalid_rows:'Проверите означене редове.',
 };
-const issues={invalid_row:'Неисправан запис',missing_line_feed:'Недостаје крај реда',duplicate_pupil:'Поновљен ученик',
+const issues={job_in_use:'ЈОБ је већ уписан',class_conflict:'Одељење има други разред',duplicate_roll:'Редни број је већ уписан',
+  codebook_profile_unavailable:'Профил није у шифарнику',subject_conflict:'Предмет има другу шифру',
+  unsupported_serial:'Неисправан серијски број',invalid_row:'Неисправан запис',missing_line_feed:'Недостаје крај реда',duplicate_pupil:'Поновљен ученик',
   duplicate_document:'Поновљен документ',invalid_enrolment_period:'Неисправан период уписа',
   invalid_final:'Неисправна закључна оцена',missing_reference:'Недостаје повезани запис'};
 export function JispExchange({t,scope}) {
@@ -19,6 +21,7 @@ export function JispExchange({t,scope}) {
   const [bundle,setBundle]=useState(null);
   const [status,setStatus]=useState('');
   const [result,setResult]=useState(null);
+  const [blockers,setBlockers]=useState([]);
   const [busy,setBusy]=useState(false);
   const [showArchive,setShowArchive]=useState(false);
   const path='/school-office/jisp';
@@ -28,7 +31,7 @@ export function JispExchange({t,scope}) {
     setStatus('');
     setResult(null);
     try {
-      if (!file||file.size>8*1024*1024-512) throw new Error('jisp_too_large');
+      if (!file||file.size>64*1024*1024-512) throw new Error('jisp_too_large');
       const value=bundle??JSON.parse(await file.text());
       const report=await api('staff',path,{method:'POST',body:{...scope,dryRun,bundle:value}});
       setBundle(value);
@@ -42,18 +45,20 @@ export function JispExchange({t,scope}) {
       }[error.message]??'Датотека није учитана. Проверите је и покушајте поново.');
     } finally {setBusy(false);}
   }
-  async function download() {
+  async function download(archive=false) {
     setBusy(true);
     setStatus('');
+    setBlockers([]);
     try {
-      const data=await api('staff',path+'?'+new URLSearchParams(scope));
+      const data=await api('staff',path+'?'+new URLSearchParams({...scope,...(archive&&{view:'archive-file'})}));
       const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
       const link=document.createElement('a');
       link.href=url;
-      link.download='dnevnik-jisp-v1.json';
+      link.download=archive?'dnevnik-jisp-arhiva.json':'dnevnik-jisp-v1.json';
       link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);
     } catch (error) {
+      setBlockers(error.data?.pupils??[]);
       setStatus({
         jisp_signing_unavailable:'Кључ за потписивање извоза није подешен.',
         jisp_invalid_register:'Проверите да ли сви ученици имају ЈОБ и да ли су записи потпуни.',
@@ -61,20 +66,22 @@ export function JispExchange({t,scope}) {
     } finally {setBusy(false);}
   }
   return <section className="panel stack">
-    <button disabled={busy} onClick={download}>{t('Преузми потписану размену')}</button>
+    <button disabled={busy} onClick={()=>download()}>{t('Преузми потписану размену')}</button>
     <form className="stack" onSubmit={event=>{event.preventDefault();send(true);}}>
       <label>{t('Датотека за увоз')}<input type="file" accept=".json,application/json" required disabled={busy}
         onChange={event=>{setFile(event.target.files[0]);setBundle(null);setResult(null);setStatus('');}}/></label>
       <div className="actions">
         <button disabled={!file||busy}>{t('Провери датотеку')}</button>
         {result?.outcome==='ready'&&<button className="primary" type="button" disabled={busy} onClick={()=>send(false)}>
-          {t('Увези у архиву')}</button>}
+          {t('Увези у регистар')}</button>}
       </div>
     </form>
     {(status||result)&&<p role="status">{t(status||outcomes[result.outcome])}</p>}
     <button aria-expanded={showArchive} onClick={()=>setShowArchive(!showArchive)}>{t('Увезени регистар')}</button>
     {showArchive&&<ArchivedRegister t={t} path={path+'?'+new URLSearchParams({...scope,view:'archive'})}
-      revision={result?.outcome}/>}
+      revision={result?.outcome} download={()=>download(true)}/>}
+    {blockers.length>0&&<ul>{blockers.map((row,index)=><li key={row.id+'-'+index}>
+      {t(row.class)} · {t('Редни број')} {row.roll??'—'} · {row.id}</li>)}</ul>}
     {!!result?.errors.length&&<ul>{result.errors.map(({row,code},index)=><li key={row+'-'+index}>
       {t('Ред')} {row} · {t(issues[code]??'Неисправан запис')}</li>)}</ul>}
   </section>;
@@ -86,7 +93,7 @@ const views={
 const forms={report_card:'Ђачка књижица',certificate:'Сведочанство',attestation:'Уверење',diploma:'Диплома'};
 const states={active:'Активан',left:'Исписан',completed:'Завршио',issued:'Издата',cancelled:'Поништена'};
 
-function ArchivedRegister({t,path,revision}) {
+function ArchivedRegister({t,path,revision,download}) {
   const resource=useResource('staff',path,{revision});
   const [type,setType]=useState('pupil');
   const [page,setPage]=useState(0);
@@ -99,6 +106,7 @@ function ArchivedRegister({t,path,revision}) {
   const limit=25;
   return <section className="stack">
     <h2>{t('Увезени регистар')} · {t(resource.data.year)}</h2>
+    <div><button onClick={download}>{t('Преузми архивирану размену')}</button></div>
     <label>{t('Врста записа')}<select value={type} onChange={event=>{setType(event.target.value);setPage(0);}}>
       {Object.entries(views).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}
     </select></label>

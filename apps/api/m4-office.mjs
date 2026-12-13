@@ -117,6 +117,7 @@ export function registerOfficeRoutes(app,prefix,{security}) {
   read('/documents',examOffice,{search:z.string().trim().max(120).default('')},async (client,args,{search})=>({
     pupils:(await pupilList(client,args,search)).filter((row,index,list)=>list.findIndex(item=>item.id===row.id)===index),
     classes:await rows(client,'select id,label from classes where (school_id,school_year_id)=($1,$2) order by grade_level,label',args),
+    importedDocuments:await rows(client,'select * from app.jisp_documents($1,$2)',args),
     documents:await rows(client,`select d.id,d.student_id,d.status,d.issued_at,n.form_type,n.serial_no,
       a.content->>'name' as name,a.content->>'term' as term,a.duplicate_of,
       original_serial.serial_no as original_number,a.cancel_reason,a.cancelled_at,

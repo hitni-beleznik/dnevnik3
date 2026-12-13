@@ -51,7 +51,7 @@ x-app: &app
     MAIL_LINK_KEY: ${MAIL_LINK_KEY:-}
     REDIS_URL: redis://valkey:6379
     AUTH_DB: postgres://svc_auth:demo-auth@pgbouncer:6432/primary
-    DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
+    DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-}"
   depends_on:
     pgbouncer:
       condition: service_started
@@ -144,7 +144,7 @@ services:
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
       PARENT_ORIGIN: ${PARENT_ORIGIN:-http://parent.localhost:${WEB_PORT:-3000}}
-      DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-0}"
+      DEMO_TEST_PUSH: "${DEMO_TEST_PUSH:-}"
     depends_on: [api-staff, api-parent]
     networks: [front, ingress]
   worker:

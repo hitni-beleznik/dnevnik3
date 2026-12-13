@@ -17,13 +17,13 @@ const levels=[['primary','Основна'],['secondary','Средња'],['other'
 const local=(path,filters)=>'/oversight'+path+'?'+new URLSearchParams(filters);
 const formatted=(value,hidden)=>value==null?hidden:new Intl.NumberFormat('sr-RS').format(value);
 
-function Tiles({t,values,hidden}) {
+function Tiles({t,values,hidden='< 5'}) {
   return <dl className="m5-tiles">{Object.entries(metrics).map(([key,label])=><div className="panel" key={key}>
     <dt>{t(label)}</dt><dd>{formatted(values[key],hidden)}</dd>
   </div>)}</dl>;
 }
 
-export function Oversight({t,view,navigate,onBack,context,school}) {
+export function Oversight({t,view,navigate,onBack,context,school,latin}) {
   const ministry=view!=='region';
   const [regionChoice,setRegion]=useState('');
   const [yearChoice,setYear]=useState('');
@@ -51,7 +51,7 @@ export function Oversight({t,view,navigate,onBack,context,school}) {
         <button onClick={()=>navigate({view:'national-calendar'})}>{t('Државни календар')}</button>
       </div>}
     </section>}
-    {year&&view==='region'&&region&&<Region key={region.id+year+term} t={t} region={region.id} period={{year,term}}/>}
+    {year&&view==='region'&&region&&<Region key={region.id+year+term} t={t} region={region.id} period={{year,term}} latin={latin}/>}
     {year&&view==='national'&&info.data?.ministry&&<National key={year+term} t={t} period={{year,term}}/>}
     {year&&view==='national-calendar'&&info.data?.ministry&&<NationalCalendar t={t} year={year}/>}
     {year&&view==='codebooks'&&info.data?.ministry&&<Codebooks key={year} t={t} year={year} ministry={ministry}/>}
@@ -59,7 +59,7 @@ export function Oversight({t,view,navigate,onBack,context,school}) {
   </Screen>;
 }
 
-function Region({t,region,period}) {
+function Region({t,region,period,latin}) {
   const [level,setLevel]=useState('');
   const [city,setCity]=useState('');
   const [selected,setSelected]=useState('');
@@ -72,14 +72,14 @@ function Region({t,region,period}) {
   const school=schools.find(row=>row.id===selected);
   const detail=useResource('staff',school?local(path+'/school/'+school.id,period):null);
   const pageSize=25;
-  const total=Object.fromEntries(Object.keys(metrics).map(key=>[key,schools.reduce((sum,row)=>sum+row[key],0)]));
+  const total=Object.fromEntries(Object.keys(metrics).map(key=>[key,schools.some(row=>row[key]===null)?null:schools.reduce((sum,row)=>sum+row[key],0)]));
   return <>
     <ResourceStatus t={t} resource={directory}/>
     {directory.data&&<>
       <div className="panel form-row">
         <Select t={t} label="Врста школе" items={levels} value={level} onChange={event=>{setLevel(event.target.value);setPage(0);}} optional wrap/>
         <Select t={t} label="Општина" items={cities.map(city=>[city,city])} value={city} onChange={event=>{setCity(event.target.value);setPage(0);}} optional wrap/>
-        <a className="document-download" href={'/api/v1'+local(path,{...filters,format:'csv'})}>{t('Преузми CSV')}</a>
+        <a className="document-download" href={'/api/v1'+local(path,{...filters,format:'csv',script:latin?'latn':'cyrl'})}>{t('Преузми CSV')}</a>
       </div>
       <Tiles t={t} values={school??total}/>
       {school&&<section className="panel stack">
@@ -94,7 +94,7 @@ function Region({t,region,period}) {
         <Table t={t} headers={['Школа','Општина',...Object.values(metrics)]}
           rows={schools.slice(page*pageSize,(page+1)*pageSize).map(row=>[
             <button key={row.id} onClick={()=>setSelected(row.id)}>{t(row.name)}</button>,
-            row.city??'—',...Object.keys(metrics).map(key=>formatted(row[key]))])}/>
+            row.city??'—',...Object.keys(metrics).map(key=>formatted(row[key],'< 5'))])}/>
         {schools.length>pageSize&&<div className="actions">
           <button disabled={page===0} onClick={()=>setPage(page-1)}>{t('Претходна страна')}</button>
           <span>{page*pageSize+1}–{Math.min(schools.length,(page+1)*pageSize)} / {schools.length}</span>
@@ -135,14 +135,97 @@ const starter={
   behaviourScales:[{code:'OSN',name:'Владање',values:['Незадовољавајуће','Задовољавајуће','Добро','Врло добро','Примерно']}],
 };
 const catalogs={subjects:'Предмети',profiles:'Профили',curricula:'Наставни план',gradeTypes:'Врсте оцена',behaviourScales:'Скале владања'};
+const codebookErrors={
+  codebook_year_begun:'Школска година је већ почела.',
+  codebook_label_taken:'Верзија са овом ознаком већ постоји.',
+  codebook_wrong_year:'Ова верзија не припада изабраној школској години.',
+};
+const editorFields={
+  code:'Шифра',name:'Назив',numeric:'Бројчано оцењивање',profile:'Профил',grade:'Разред',
+  subject:'Предмет',weeklyHours:'Часова недељно',minimumGrades:'Најмањи број оцена',action:'Радње',
+};
+
+function jsonFieldPosition(raw,wanted) {
+  const tokens=raw.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]|[^\s{}[\]:,"]+/gu);
+  let token=tokens.next().value;
+  const advance=()=>{token=tokens.next().value;};
+  let position=0;
+  function scan(path) {
+    if (path.every((part,index)=>part===wanted[index])) position=token.index;
+    const type=token[0];
+    advance();
+    if (type==='{'||type==='[') {
+      let index=0;
+      const end=type==='{'?'}':']';
+      while (token[0]!==end) {
+        const part=type==='{'?JSON.parse(token[0]):index++;
+        if (type==='{') {advance();advance();}
+        scan([...path,part]);
+        if (token[0]===',') advance();
+      }
+      advance();
+    }
+  }
+  scan([]);
+  return position;
+}
+
+function CatalogTables({t,entries,update}) {
+  const [focus,setFocus]=useState(null);
+  function edit(key,index,field,value) {
+    update({...entries,[key]:entries[key].map((row,position)=>position===index?{...row,[field]:value}:row)});
+  }
+  function changeRows(key,rows,index) {
+    setFocus({key,index});
+    update({...entries,[key]:rows});
+  }
+  function input(key,index,field) {
+    const row=entries[key][index];
+    const label=t(catalogs[key])+' '+(index+1)+' · '+t(editorFields[field]);
+    const autofocus=focus?.key===key&&focus?.index===index&&['code','profile'].includes(field);
+    if (field==='numeric') return <input aria-label={label} type="checkbox" checked={row[field]}
+      onChange={event=>edit(key,index,field,event.target.checked)}/>;
+    if (field==='profile'||field==='subject') {
+      const options=entries[field==='profile'?'profiles':'subjects'];
+      return <select aria-label={label} value={row[field]} ref={element=>{
+        if (element&&autofocus) {element.focus();setFocus(null);}
+      }} onChange={event=>edit(key,index,field,event.target.value)}>
+        <option value="">{t('Изаберите')}</option>
+        {options.map((item,position)=><option key={position} value={item.code}>{item.code} · {t(item.name)}</option>)}
+      </select>;
+    }
+    const number=['grade','weeklyHours','minimumGrades'].includes(field);
+    return <input aria-label={label} type={number?'number':'text'} min={number?1:undefined}
+      step={field==='weeklyHours'?'any':number?1:undefined} value={row[field]??''}
+      ref={element=>{if (element&&autofocus) {element.focus();setFocus(null);}}}
+      onChange={event=>edit(key,index,field,number&&event.target.value!==''?Number(event.target.value):
+        field==='minimumGrades'?undefined:event.target.value)}/>;
+  }
+  return [['subjects',['code','name','numeric']],['curricula',['profile','grade','subject','weeklyHours','minimumGrades']]].map(([key,fields])=>
+    <section key={key} className="stack">
+      <h2>{t(catalogs[key])}</h2>
+      <Table t={t} headers={[...fields.map(field=>editorFields[field]),editorFields.action]}
+        rows={entries[key].map((_row,index)=>[...fields.map(field=>input(key,index,field)),
+          <button type="button" aria-label={t('Уклони ред')+' · '+t(catalogs[key])+' '+(index+1)}
+            onClick={()=>changeRows(key,entries[key].filter((_,position)=>position!==index),Math.max(0,index-1))}>{t('Уклони')}</button>])}/>
+      <div><button type="button" ref={element=>{
+        if (element && focus?.key===key && entries[key].length===0) {element.focus();setFocus(null);}
+      }} onClick={()=>changeRows(key,[...entries[key],key==='subjects'?
+        {code:'',name:'',numeric:true}:{profile:'',grade:1,subject:'',weeklyHours:1,minimumGrades:2}],entries[key].length)}>
+        {t(key==='subjects'?'Додај предмет':'Додај ред наставног плана')}</button></div>
+    </section>);
+}
+
 const renderEntry=(row,t)=>row.weeklyHours!==undefined
-  ? [row.profile,row.grade,row.subject,row.weeklyHours+' '+t('часова недељно'),row.minimumGrades+' '+t('оцена')].join(' · ')
+  ? [row.profile,row.grade,row.subject,row.weeklyHours+' '+t('часова недељно'),row.minimumGrades===undefined?t('Према броју часова'):row.minimumGrades+' '+t('оцена')].join(' · ')
   : [row.code,t(row.name),...(row.values??[]).map(t)].join(' · ');
 
 function Codebooks({t,year,ministry,school}) {
   const resource=useResource('staff',local('/codebooks',{year,...(school&&{school})}));
   const versions=resource.data?.versions??[];
   const [choice,choose]=useState('');
+  const [table,setTable]=useState(starter);
+  const [issue,setIssue]=useState(null);
   const [raw,setRaw]=useState(JSON.stringify(starter,null,2));
   const [name,setName]=useState('');
   const [draft,setDraft]=useState(null);
@@ -155,10 +238,28 @@ function Codebooks({t,year,ministry,school}) {
 
   function preview(event) {
     event.preventDefault();
-    try {
-      setDraft(codebook.parse(JSON.parse(raw)));
-      setStatus('');
-    } catch { setStatus('Проверите запис шифарника.'); }
+    const source=event.nativeEvent.submitter?.value==='json'?raw:JSON.stringify(table,null,2);
+    setDraft(null);
+    setIssue(null);
+    setStatus('');
+    let entries;
+    try {entries=JSON.parse(source);}
+    catch (error) {
+      const offset=Number(error.message.match(/position (\d+)/u)?.[1]??source.length);
+      setIssue({line:source.slice(0,offset).split('\n').length,field:'JSON'});
+      return;
+    }
+    const parsed=codebook.safeParse(entries);
+    if (!parsed.success) {
+      const first=parsed.error.issues[0];
+      const path=first.code==='unrecognized_keys'?[...first.path,first.keys[0]]:first.path;
+      const offset=jsonFieldPosition(source,path);
+      setIssue({line:source.slice(0,offset).split('\n').length,field:path.join('.')||'JSON'});
+      return;
+    }
+    setRaw(JSON.stringify(parsed.data,null,2));
+    setTable(parsed.data);
+    setDraft(parsed.data);
   }
 
   async function submit(adopt) {
@@ -173,7 +274,7 @@ function Codebooks({t,year,ministry,school}) {
       resource.reload();
       setStatus(adopt?'Шифарник је усвојен.':'Шифарник је објављен.');
     } catch (error) {
-      setStatus(error.status===409?'Проверите годину и ознаку верзије.':'Проверите запис и покушајте поново.');
+      setStatus(codebookErrors[error.message]??'Проверите запис и покушајте поново.');
     } finally {setBusy(false);}
   }
   return <>
@@ -182,18 +283,24 @@ function Codebooks({t,year,ministry,school}) {
       {versions.length>0?<Select t={t} label="Објављена верзија" items={versions.map(row=>[row.id,row.version])} value={version?.id}
         onChange={event=>{choose(event.target.value);setDraft(null);}} wrap/>:<p>{t('Нема објављених верзија.')}</p>}
       {resource.data.adopted&&<p>{t('Усвојена верзија')} · {versions.find(row=>row.id===resource.data.adopted)?.version}</p>}
-      {school&&version&&!resource.data.adopted&&<button disabled={busy} onClick={()=>submit(true)}>{t('Усвоји верзију')}</button>}
+      {school&&version&&(!resource.data.adopted||resource.data.future&&version.id!==resource.data.adopted)&&<button disabled={busy} onClick={()=>submit(true)}>{t('Усвоји верзију')}</button>}
       {ministry&&<form className="stack" onSubmit={preview}>
         <label>{t('Ознака нове верзије')}<input value={name} onChange={event=>{setName(event.target.value);setDraft(null);}} required maxLength={40}/></label>
-        <label>{t('Садржај шифарника (JSON)')}<textarea value={raw} onChange={event=>{setRaw(event.target.value);setDraft(null);}}
-          rows={9} required maxLength={115000}/></label>
+        <CatalogTables t={t} entries={table} update={value=>{setTable(value);setDraft(null);setIssue(null);}}/>
+        <details className="stack">
+          <summary>{t('Увоз шифарника (JSON)')}</summary>
+          <label>{t('Садржај шифарника (JSON)')}<textarea value={raw} onChange={event=>{setRaw(event.target.value);setDraft(null);}}
+            rows={9} maxLength={115000}/></label>
+          <button formNoValidate value="json">{t('Учитај JSON')}</button>
+        </details>
         <div className="actions">
-          {version&&<button type="button" onClick={()=>{setRaw(JSON.stringify(version.entries,null,2));setDraft(null);}}>{t('Копирај верзију у образац')}</button>}
+          {version&&<button type="button" onClick={()=>{setTable(version.entries);setRaw(JSON.stringify(version.entries,null,2));setDraft(null);}}>{t('Копирај верзију у образац')}</button>}
           <button>{t('Прегледај верзију')}</button>
-          {draft&&<button className="primary" type="button" disabled={busy} onClick={()=>submit(false)}>{t('Објави верзију')}</button>}
+          {draft&&<button className="primary" type="button" disabled={busy||!name.trim()} onClick={()=>submit(false)}>{t('Објави верзију')}</button>}
         </div>
       </form>}
       {status&&<p role="status">{t(status)}</p>}
+      {issue&&<p role="status">{t('Неисправан запис. Ред')} {issue.line} · {t('поље')} {issue.field}</p>}
       {content&&<>
         {prior&&<label className="check"><input type="checkbox" checked={comparison}
           onChange={event=>setComparison(event.target.checked)}/>{t('Прикажи разлике')} · {prior.version}</label>}

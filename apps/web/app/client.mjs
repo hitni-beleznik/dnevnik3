@@ -15,10 +15,10 @@ export async function api(plane,path,{ method='GET',body,session=staffSession }=
   const response = await fetch((plane === 'staff' ? '/api/v1' : '/papi/v1') + path,{
     method,credentials:'same-origin',cache:'no-store',headers,
     ...(body === undefined ? {} : { body:JSON.stringify(body) }),
-    signal:AbortSignal.timeout(9000),
+    signal:AbortSignal.timeout(path.startsWith('/school-office/jisp')?60000:9000),
   });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error),{ status:response.status });
+  if (!response.ok) throw Object.assign(new Error(result.error),{ status:response.status,data:result });
   return result;
 }
 
@@ -58,7 +58,8 @@ export async function finishEid(code,state) {
     code,state,device:device.id,publicKey:device.publicKey,proof:await sign(device.key,state),
   }});
   if (account.linked) return account;
-  sharedDevices.set(account,{device,seq:0,pending:null});
+  device.id=account.device;
+  sharedDevices.set(account,{device,seq:account.sequence,pending:null});
   await api('staff','/devices',{method:'POST',session:account.session,body:{device:device.id,publicKey:device.publicKey}});
   return account;
 }

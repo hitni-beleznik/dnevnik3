@@ -24,29 +24,42 @@
         },
         "files": {
           "type": "array",
-          "prefixItems": [
-            {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "const": "register.jsonl"
-                },
-                "sha256": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^(register|class-[0-9]+|common)\\.jsonl$"
               },
-              "required": [
-                "name",
-                "sha256"
-              ],
-              "additionalProperties": false
-            }
-          ],
-          "items": false,
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "additionalProperties": false
+          },
           "minItems": 1,
-          "maxItems": 1
+          "maxItems": 2000
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "signerKeyId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -64,13 +77,33 @@
     },
     "lines": {
       "type": "string",
-      "maxLength": 8388608
+      "maxLength": 67108864
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 67108864
+      },
+      "minItems": 1,
+      "maxItems": 2000
     }
   },
   "required": [
     "manifest",
-    "signature",
-    "lines"
+    "signature"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "required": [
+        "lines"
+      ]
+    },
+    {
+      "required": [
+        "parts"
+      ]
+    }
+  ]
 }
