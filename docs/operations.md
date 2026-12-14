@@ -158,11 +158,11 @@ at a time. Two database-wide transaction slots cap total concurrency. A
 request waits for at most nine seconds before HTTP 503 with `Retry-After`.
 Rendering of individual PDFs still happens asynchronously.
 
-Use 170 MiB for each of the two active export backends and 43 MiB for the
+Use 170 MiB for each of the two active export backends and 47 MiB for the
 other 13 pooled backends, including retained memory after a large export.
-The export peak was 173,952 KiB of private anonymous RSS; the prior full
-QA sampled 43 MiB retained while later cases ran. End-of-run idle samples
-were around 19 MiB.
+The measured export peak was 173,952 KiB of private anonymous RSS. The
+first full round 6 QA sampled 46.9 MiB on desktop and 45.3 MiB on mobile.
+End-of-run idle samples were 19.9 MiB and 18.5 MiB, respectively.
 
 Reserve 12 direct connections at 24 MiB each. That covers four Graphile
 pool connections, its lease, the queue scheduler, the import backend,
@@ -175,8 +175,8 @@ The public demo's 384 MiB database tmpfs is included in every environment's
 budget so they can share the same limit. The public demo CPU sum stays at
 two cores.
 
-The formula is `64 + (2 × 170 + 13 × 43 + 12 × 24) × 1.5 + 32 + 2 × 16
-+ 128 + 384 = 2,420.5 MiB`, rounded up to 2,560 MiB. The 128 MiB term covers
+The formula is `64 + (2 × 170 + 13 × 47 + 12 × 24) × 1.5 + 32 + 2 × 16
++ 128 + 384 = 2,498.5 MiB`, rounded up to 2,560 MiB. The 128 MiB term covers
 server overhead, and the 50 percent margin allows variation in backend
 memory. The smaller pools and explicit maintenance settings keep the budget
 near the previous limit while covering the direct connections.
