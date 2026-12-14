@@ -35,7 +35,8 @@ x-postgres: &postgres
     - archive_mode=${D3_ARCHIVE_MODE:-on}
     - -c
     - "archive_command=test -f /backups/wal/%f || (cp %p /backups/wal/%f.tmp && mv /backups/wal/%f.tmp /backups/wal/%f)"
-  mem_limit: 512m
+  # See the measured PostgreSQL budget in docs/operations.md.
+  mem_limit: 6312m
   networks: [data]
   healthcheck:
     test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]

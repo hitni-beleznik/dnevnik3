@@ -66,7 +66,10 @@ function proxy(req,res,hostname,path) {
   req.pipe(outgoing);
 }
 
-createServer(async (req,res) => {
+// Leave enough time for clients to reuse an idle connection after a slow
+// operation. A short idle timeout races the next request if the client has
+// not yet processed the peer closing the socket.
+createServer({ keepAliveTimeout: 30_000 },async (req,res) => {
   if (publicDemo) res.setHeader('X-Robots-Tag','noindex, nofollow');
   for (const [name,value] of Object.entries(securityHeaders)) res.setHeader(name,value);
   res.setHeader('content-security-policy',apiCsp);

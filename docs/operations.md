@@ -141,20 +141,57 @@ most twice the budget. Set `D3_BELGRADE_SEED=1` to run the full Belgrade fixture
 Its default scale records every fourth teaching day. Set `D3_BELGRADE_SCALE=4`
 to generate a full term.
 
-PostgreSQL uses the same 512 MiB limit in production, the public demo and QA.
-JIT is disabled for these transactional workloads. The F05 profile with JIT
-enabled showed the authorization query in `app.readable_pupils()` compiling
-46 functions per execution while returning only two rows. Compilation took
-193–319 ms in the sampled plans. The nearby sorts used 25 KiB each with
-`work_mem=4MB` and the profile logged no temporary files. PostgreSQL's cgroup
-peaked at 512 MiB during the baseline investigation. Disabling JIT reduced
-the early F05 peak, but the first full desktop QA still lost a PostgreSQL
-backend later in the run. On the mobile shard an idle staff backend retained
-42.4 MiB across its PostgreSQL memory contexts after about 40 minutes, with
-51.6 MiB of proportionally attributed anonymous memory. Transaction pool
-resets did not release this memory.
+## Memory budget
 
-The pooler allows up to 24 server connections per database and six per user
-pool. It retires connections after two minutes or 45 idle seconds, between
-transactions. This bounds the lifetime of the accumulated relation and query
-caches without increasing the PostgreSQL memory limit.
+Production, QA, verify and the public demo inherit their PostgreSQL settings
+from the same Compose definition. Both primary and standby use a 6,312 MiB
+cgroup limit, with 64 MiB of shared buffers. PgBouncer allows 24 server
+connections per database and six per user pool. It retires backends between
+transactions after 120 seconds of lifetime or 45 seconds of idleness.
+
+The budget is `shared_buffers + pool_size × peak_per_backend × 1.5 + 128 MiB`.
+Sample private anonymous resident memory (`RssAnon` in `/proc/<pid>/status`)
+during a representative load so the measurement excludes the shared buffers
+counted separately in the formula. Include active queries and aged pooled
+connections. Logging a backend's PostgreSQL memory contexts helps explain
+retention but does not measure all its resident memory. The old mobile shard
+retained 42.4 MiB in an idle staff backend's memory contexts and 51.6 MiB of
+proportionally attributed anonymous memory after about 40 minutes.
+
+Repeated F05, S35-R6 and JSP-E9 cases sampled an active staff backend at
+173,952 KiB (169.875 MiB). JSP-E9 exports 1,500 pupils and 15 subjects. A
+single cold export peaked at 52,540 KiB, so use the higher repeated-workload
+sample. Rounded to 170 MiB, the calculation is
+`64 + 24 × 170 × 1.5 + 128 = 6,312 MiB`. The 50% margin covers sampling
+gaps and workload variation. Recalculate the limit when changing the
+database workload or the pool. The public demo keeps the shared memory
+budget and its separate 2-core aggregate CPU limit.
+
+During the first full QA at this budget, desktop and mobile primary cgroups
+peaked at 1,073.7 and 978.4 MiB. The roughly 0.8-second sampler observed
+43.0 and 39.7 MiB per backend, and the post-run anonymous RSS maxima were
+18.8 and 18.6 MiB respectively. Keep the 170 MiB basis from the finer-grained
+export sampling, which observed the short-lived peak. The full QA recorded no
+OOM kills, PostgreSQL reinitializations or worker restarts.
+
+JIT stays disabled for transactional work. Around F05 the original
+`app.readable_pupils()` query used a sequential scan to return two rows and
+compiled 46 functions. Compilation took 193–319 ms. The nearby sorts used
+25 KiB each with `work_mem=4MB` and logged no temporary files. With JIT off,
+the targeted run peaked at about 315 MiB, compared with about 512 MiB in the
+JIT-enabled investigation. The authorization query now starts with the
+caller's schools, classes and assignments and uses partial active-enrollment
+indexes for the school and class lookups.
+
+In the earlier full run both primary containers logged a PostgreSQL backend
+killed by signal 9 during the large register export. The worker's direct
+lease is lost when the primary reinitializes, and startup attempts can fail
+with SQLSTATE `57P03` until recovery completes. That accounts for the worker
+restart bursts. Check both Docker's OOM and restart flags and the primary's
+server logs because a backend crash can trigger in-container recovery.
+
+The photo QA previously hit a separate idle HTTP connection race. The test
+fixtures synchronously prepare data between requests. The pinned Playwright
+runtime reused a socket the web listener closed after its old five-second
+idle timeout, which reset the next upload before it reached the API. The web
+listener now keeps idle HTTP connections for 30 seconds.
