@@ -4,7 +4,13 @@ set local role migrator;
 -- A NULL class denotes a school-wide change. A NULL day denotes a
 -- configuration change; a dated change only rereads that day's source rows.
 alter table app.oversight_dirty add column class_id uuid, add column day date,
-  add column rescan boolean not null default false;
+  add column source text, add column rescan boolean not null default false;
+create table app.oversight_clock (
+  singleton boolean primary key default true check(singleton),
+  day date not null
+);
+insert into app.oversight_clock(day) values(current_date);
+alter table app.oversight_clock enable row level security;
 create table app.oversight_class_days (
   year_id uuid not null references school_years on delete cascade,
   class_id uuid not null references classes on delete cascade,
@@ -95,7 +101,8 @@ begin
         when 'subject' then 'select t.school_id,c.school_year_id,null::uuid,null::date from '||source||' t join classes c on c.school_id=t.school_id'
       end
     end;
-    execute 'insert into app.oversight_dirty(school_id,year_id,class_id,day) select distinct * from ('||query||') q';
+    execute 'insert into app.oversight_dirty(school_id,year_id,class_id,day,source) select distinct q.*,$1 from ('||query||') q'
+      using tg_table_name;
   end loop;
   return null;
 end $$;
@@ -106,16 +113,19 @@ drop trigger oversight_move_region on schools;
 drop function app.mark_previous_oversight_region();
 drop table app.oversight_region_dirty;
 
-create function app.refresh_oversight_days(p_school uuid,p_year uuid,p_class uuid,p_days date[])
+-- An ordinary edit refreshes either marks or attendance for its date. The
+-- other contribution to the cached class day stays intact.
+create function app.refresh_oversight_days(p_school uuid,p_year uuid,p_class uuid,p_days date[],p_facts text default null)
 returns void language plpgsql set search_path=pg_catalog,public,app,pg_temp set plan_cache_mode=force_custom_plan as $$
 begin
-  delete from app.oversight_class_days
-    where (year_id,class_id)=(p_year,p_class) and (p_days is null or day=any(p_days));
-  insert into app.oversight_class_days
+  if p_facts is null then
+    delete from app.oversight_class_days where (year_id,class_id)=(p_year,p_class);
+  end if;
+  insert into app.oversight_class_days as cached
   with hours as materialized (
     select id,lesson_date,is_block from lessons
     where (school_id,school_year_id,class_id)=(p_school,p_year,p_class)
-      and deleted_at is null and (p_days is null or lesson_date=any(p_days))
+      and deleted_at is null and p_facts is distinct from 'grades' and (p_days is null or lesson_date=any(p_days))
   ), logged as (
     select lesson_date as day,sum(1+is_block::int) as n from hours group by 1
   ), absent as (
@@ -126,7 +136,7 @@ begin
   ), grade_counts as (
     select graded_on as day,student_id,subject_id,count(*) as n from grades g
     where (g.school_id,g.school_year_id,g.class_id)=(p_school,p_year,p_class)
-      and g.deleted_at is null and (p_days is null or graded_on=any(p_days))
+      and g.deleted_at is null and p_facts is distinct from 'attendance' and (p_days is null or graded_on=any(p_days))
       and ((select corrected_grade_counts from schools where id=p_school)
         or not exists(select from grades n where n.school_year_id=p_year and n.corrects_grade_id=g.id and n.deleted_at is null))
     group by 1,2,3
@@ -134,7 +144,13 @@ begin
     select day,jsonb_agg(jsonb_build_array(student_id,subject_id,n)) as counts from grade_counts group by day
   )
   select p_year,p_class,day,coalesce(l.n,0),coalesce(a.n,0),a.ids,coalesce(g.counts,'[]')
-  from logged l full join absent a using(day) full join grade_days g using(day);
+  from logged l full join absent a using(day) full join grade_days g using(day)
+    full join unnest(p_days) affected(day) using(day)
+  on conflict(year_id,class_id,day) do update set
+    logged=case when p_facts='grades' then cached.logged else excluded.logged end,
+    unjustified=case when p_facts='grades' then cached.unjustified else excluded.unjustified end,
+    absent=case when p_facts='grades' then cached.absent else excluded.absent end,
+    grades=case when p_facts='attendance' then cached.grades else excluded.grades end;
 end $$;
 
 create function app.calculate_class_oversight(p_school uuid,p_year uuid,p_class uuid,p_term term_no)
@@ -263,23 +279,26 @@ declare totals jsonb;
 declare updated timestamptz;
 begin
   target:=case when after_row.school_id is null then before_row else after_row end;
-  with changes as (
-    select m.metric,pupil,1 as delta from (values
-      ('pupils',after_row.pupil_ids),('under_minimum',after_row.low_ids),
-      ('absence_pupils',after_row.absence_ids),('exam_pupils',after_row.exam_ids)
-    ) m(metric,ids) cross join lateral unnest(m.ids) pupil
+  with membership_changes as (
+    select * from (values
+      ('pupils',before_row.pupil_ids,after_row.pupil_ids),('under_minimum',before_row.low_ids,after_row.low_ids),
+      ('absence_pupils',before_row.absence_ids,after_row.absence_ids),('exam_pupils',before_row.exam_ids,after_row.exam_ids)
+    ) m(metric,previous,current_ids)
+    where previous is distinct from current_ids
+  ), changes as (
+    select metric,pupil,1 as delta from membership_changes cross join lateral unnest(current_ids) pupil
     union all
-    select m.metric,pupil,-1 from (values
-      ('pupils',before_row.pupil_ids),('under_minimum',before_row.low_ids),
-      ('absence_pupils',before_row.absence_ids),('exam_pupils',before_row.exam_ids)
-    ) m(metric,ids) cross join lateral unnest(m.ids) pupil
+    select metric,pupil,-1 from membership_changes cross join lateral unnest(previous) pupil
   ), net as (
     select metric,pupil,sum(delta)::int delta from changes group by 1,2 having sum(delta)<>0
   ), adjusted as (
     insert into app.oversight_people as p
     select target.year_id,target.region_id,target.term,n.metric,n.pupil,coalesce(old.schools,0)+n.delta
-    from net n left join app.oversight_people old
-      on (old.year_id,old.region_id,old.term,old.metric,old.pupil)=(target.year_id,target.region_id,target.term,n.metric,n.pupil)
+    from net n left join lateral (
+      select p.schools from app.oversight_people p
+      where (p.year_id,p.region_id,p.term,p.metric,p.pupil)=(target.year_id,target.region_id,target.term,n.metric,n.pupil)
+      limit 1
+    ) old on true
     on conflict (year_id,region_id,term,metric,pupil) do update set schools=excluded.schools
     returning metric,pupil,schools
   ), distinct_delta as (
@@ -317,13 +336,16 @@ declare changed int:=0;
 declare terms term_no[];
 begin
   if not pg_try_advisory_xact_lock(hashtextextended('oversight-refresh',0)) then return 0; end if;
-  insert into app.oversight_dirty(school_id,year_id,day)
-    select c.school_id,c.school_year_id,current_date from classes c join school_years y on y.id=c.school_year_id
-    where current_date between y.starts_on and y.ends_on
-      and not exists(select from app.school_oversight_daily d where (d.year_id,d.term,d.school_id,d.day)=
-        (y.id,case when current_date<y.term2_starts_on then '1'::term_no else '2'::term_no end,c.school_id,current_date))
-      and not exists(select from app.oversight_dirty d where (d.school_id,d.year_id)=(c.school_id,c.school_year_id))
-    group by c.school_id,c.school_year_id;
+  -- The date sweep is independent of ordinary class-day invalidations.
+  update app.oversight_clock set day=current_date where day<>current_date;
+  if found then
+    insert into app.oversight_dirty(school_id,year_id,day)
+      select c.school_id,c.school_year_id,current_date from classes c join school_years y on y.id=c.school_year_id
+      where current_date between y.starts_on and y.ends_on
+        and not exists(select from app.school_oversight_daily d where (d.year_id,d.term,d.school_id,d.day)=
+          (y.id,case when current_date<y.term2_starts_on then '1'::term_no else '2'::term_no end,c.school_id,current_date))
+      group by c.school_id,c.school_year_id;
+  end if;
 
   -- Both the scope and the acknowledged revisions come from one snapshot.
   -- Writes committed during processing are left for the next refresh.
@@ -355,15 +377,21 @@ begin
         not exists(select from app.oversight_classes k
           where (k.year_id,k.school_id,k.term,k.class_id)=(scope.year_id,scope.school_id,'1',c.id)) as initial,
         bool_or(q.rescan) as rebuild,
-        array_agg(distinct q.day) filter(where q.class_id is not null and q.day is not null) as fact_days
+        array_agg(distinct q.day) filter(where q.source='grades') as grade_days,
+        array_agg(distinct q.day) filter(where q.source in ('lessons','absences')) as attendance_days
       from app.oversight_dirty q join classes c on (c.school_id,c.school_year_id)=(q.school_id,q.year_id)
         and (q.class_id is null or c.id=q.class_id)
       where q.revision=any(scope.revisions) group by c.id
     loop
       if part.initial or part.rebuild then
         perform app.refresh_oversight_days(scope.school_id,scope.year_id,part.id,null);
-      elsif part.fact_days is not null then
-        perform app.refresh_oversight_days(scope.school_id,scope.year_id,part.id,part.fact_days);
+      else
+        if part.grade_days is not null then
+          perform app.refresh_oversight_days(scope.school_id,scope.year_id,part.id,part.grade_days,'grades');
+        end if;
+        if part.attendance_days is not null then
+          perform app.refresh_oversight_days(scope.school_id,scope.year_id,part.id,part.attendance_days,'attendance');
+        end if;
       end if;
       foreach half in array terms loop
         delete from app.oversight_classes where (year_id,school_id,term,class_id)=(scope.year_id,scope.school_id,half,part.id);
@@ -390,7 +418,7 @@ end $$;
 
 insert into app.oversight_dirty(school_id,year_id) select distinct school_id,school_year_id from classes;
 
-revoke all on function app.refresh_oversight_days(uuid,uuid,uuid,date[]),
+revoke all on function app.refresh_oversight_days(uuid,uuid,uuid,date[],text),
   app.calculate_class_oversight(uuid,uuid,uuid,term_no),app.oversight_school_snapshot(uuid,uuid,term_no),
   app.apply_oversight_delta(app.school_oversight_daily,app.school_oversight_daily) from public;
 commit;
