@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { test,expect,compose,one,seedTeacher,acceptedGuardian } from './support/qa.mjs';
 import { apiSession,call } from './support/m2.mjs';
+import { office,scopeOf,seedRole } from './support/m3.mjs';
 
 const standby = command => compose('exec','-T','pg-standby','psql','-XAt','-U','postgres','-c',command);
 
@@ -59,4 +61,36 @@ test('BUG-107 the oversight job recovers within a minute of losing the primary',
     blocker.kill();
     compose('start','pg-primary','worker');
   }
+});
+
+test('bulk register export and PDF batches share one database slot',async ({ request }) => {
+  const exportSchool=seedTeacher({ pupils:[] });
+  const pdfSchool=seedTeacher({ pupils:[] });
+  const exported=office(request,seedRole(exportSchool.school,'secretary'),scopeOf(exportSchool));
+  const documents=office(request,seedRole(pdfSchool.school,'secretary'),scopeOf(pdfSchool));
+  const issue=()=>documents.post('documents/issue/class',{
+    class:pdfSchool.classId,id:randomUUID(),form:'attestation',script:'cyrl',
+  });
+  const label='qa-bulk-export-'+randomUUID();
+  const holder=spawn('docker',['compose','exec','-T','-e','PGAPPNAME='+label,'pg-primary',
+    'psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-c',
+    "begin; select pg_advisory_xact_lock(hashtextextended('dnevnik3-heavy-export',0)); select pg_sleep(30)"],
+    {stdio:'ignore'});
+
+  try {
+    await expect.poll(()=>one(`select exists(select from pg_stat_activity
+      where application_name=$1 and wait_event='PgSleep') as held`,[label]).held).toBe(true);
+    for (const result of await Promise.all([exported.get('jisp'),exported.get('jisp',{view:'archive-file'}),issue()])) {
+      expect(result.status).toBe(503);
+      expect(result.body.error).toBe('bulk_export_busy');
+      expect(result.headers['retry-after']).toBe('1');
+    }
+  } finally {
+    one('select pg_cancel_backend(pid) from pg_stat_activity where application_name=$1',[label]);
+    holder.kill();
+  }
+  await expect.poll(()=>one(`select pg_try_advisory_xact_lock(
+    hashtextextended('dnevnik3-heavy-export',0)) as available`).available).toBe(true);
+  expect((await exported.get('jisp')).status).toBe(200);
+  expect((await issue()).status).toBe(200);
 });

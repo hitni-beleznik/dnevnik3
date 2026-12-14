@@ -70,6 +70,9 @@ app.setErrorHandler((error,request,reply) => {
     return reply.code(401).send({ error:'session_or_invite_invalid' });
   }
   if (error.code === '42501') return reply.code(403).send({ error:'permission_denied' });
+  if (error.code==='55P03' && error.message==='bulk_export_busy') {
+    return reply.header('retry-after','1').code(503).send({ error:'bulk_export_busy' });
+  }
   if (error.code==='23514' && /^(calendar|rollback|recovery|timetable|codebook)_[a-z_]+$/.test(error.message))
     return reply.code(409).send({error:error.message});
   if (error.code==='23514' && ['register_job_exists','register_job_transfer','register_roll_taken','transfer_source_entries','hardware_address_required','hardware_request_expired'].includes(error.message))

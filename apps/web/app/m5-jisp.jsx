@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { useResource } from './m2-shared.jsx';
 import { api } from './client.mjs';
 
+const bulkHelp='Обрада регистра или исправа је у току. Покушајте поново за тренутак.';
+
 const outcomes={
   ready:'Провера је завршена. Можете да увезете записе.',
   imported:'Записи су увезени у регистар школе.',
@@ -60,6 +62,7 @@ export function JispExchange({t,scope}) {
     } catch (error) {
       setBlockers(error.data?.pupils??[]);
       setStatus({
+        bulk_export_busy:bulkHelp,
         jisp_signing_unavailable:'Кључ за потписивање извоза није подешен.',
         jisp_invalid_register:'Проверите да ли сви ученици имају ЈОБ и да ли су записи потпуни.',
       }[error.message]??'Извоз није завршен.');

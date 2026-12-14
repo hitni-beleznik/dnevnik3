@@ -144,12 +144,21 @@ to generate a full term.
 ## Memory budget
 
 Production, QA, verify and the public demo inherit their PostgreSQL settings
-from the same Compose definition. Both primary and standby use a 6,312 MiB
+from the same Compose definition. Both primary and standby use a 2,048 MiB
 cgroup limit, with 64 MiB of shared buffers. PgBouncer allows 24 server
 connections per database and six per user pool. It retires backends between
 transactions after 120 seconds of lifetime or 45 seconds of idleness.
 
-The budget is `shared_buffers + pool_size × peak_per_backend × 1.5 + 128 MiB`.
+Register exports, JISP archive reads and PDF batch data assembly share one
+transaction-scoped PostgreSQL advisory lock across schools and API instances.
+The lock is acquired before building the bulk data and released on commit or
+rollback. A competing operation receives
+HTTP 503 with `Retry-After` and can be retried after the current operation
+finishes. Issued PDFs are still rendered asynchronously by the existing
+worker.
+
+The budget is `shared_buffers + (one export peak + 23 × steady backend peak)
+× 1.5 + 128 MiB`, rounded up to a multiple of 256 MiB.
 Sample private anonymous resident memory (`RssAnon` in `/proc/<pid>/status`)
 during a representative load so the measurement excludes the shared buffers
 counted separately in the formula. Include active queries and aged pooled
@@ -161,18 +170,18 @@ proportionally attributed anonymous memory after about 40 minutes.
 Repeated F05, S35-R6 and JSP-E9 cases sampled an active staff backend at
 173,952 KiB (169.875 MiB). JSP-E9 exports 1,500 pupils and 15 subjects. A
 single cold export peaked at 52,540 KiB, so use the higher repeated-workload
-sample. Rounded to 170 MiB, the calculation is
-`64 + 24 × 170 × 1.5 + 128 = 6,312 MiB`. The 50% margin covers sampling
-gaps and workload variation. Recalculate the limit when changing the
-database workload or the pool. The public demo keeps the shared memory
-budget and its separate 2-core aggregate CPU limit.
+sample, rounded up to 170 MiB. In the full QA with the previous budget,
+desktop and mobile primary cgroups peaked at 1,073.7 and 978.4 MiB. The
+desktop backend retained 43.0 MiB of anonymous memory after export while
+later cases were running. Use 43 MiB for the other pooled backends to cover
+this retained memory. The post-run desktop and mobile maxima of 18.8 and
+18.6 MiB are idle end-of-run samples.
 
-During the first full QA at this budget, desktop and mobile primary cgroups
-peaked at 1,073.7 and 978.4 MiB. The roughly 0.8-second sampler observed
-43.0 and 39.7 MiB per backend, and the post-run anonymous RSS maxima were
-18.8 and 18.6 MiB respectively. Keep the 170 MiB basis from the finer-grained
-export sampling, which observed the short-lived peak. The full QA recorded no
-OOM kills, PostgreSQL reinitializations or worker restarts.
+The calculation is `64 + 170 × 1.5 + 23 × 43 × 1.5 + 128 = 1,930.5 MiB`,
+rounded up to 2,048 MiB. The 50% margin covers sampling gaps and workload
+variation. Recalculate the limit when changing the database workload or the
+pool. The public demo keeps the shared memory budget and its separate
+2-core aggregate CPU limit.
 
 JIT stays disabled for transactional work. Around F05 the original
 `app.readable_pupils()` query used a sequential scan to return two rows and

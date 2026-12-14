@@ -35,6 +35,7 @@ const errors = { csv_header:'Проверите ред са називима к�
   rollback_report_required:'Потребна је пријава преузимања налога.',
   rollback_audit_unverified:'Траг измена мора бити проверен пре враћања.',
   rollback_unavailable:'Ниједна промена не може да се врати.',
+  bulk_export_busy:'Обрада регистра или исправа је у току. Покушајте поново за тренутак.',
   demo_document_queue_full:'Ред за израду исправа је пун. Покушајте поново када се обраде захтеви.',
   demo_restricted:'Ова радња није доступна у пробном дневнику.',
   invalid_input:'Проверите унете податке.',record_unavailable:'Запис није доступан.',school_role_required:'Немате приступ овој радњи.' };
