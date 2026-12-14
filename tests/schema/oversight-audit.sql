@@ -93,4 +93,45 @@ select app.set_request_context(app.demo_id(29990),null,null,null,app.request_rol
 select count(*) as belgrade_ministry_tables_checked
 from (values('1'::term_no),('2'::term_no)) t(term)
 where jsonb_array_length(app.national_overview(app.demo_id(3),t.term)->'regions')>0;
+
+rollback;
+
+begin;
+set local app.audit_oversight='on';
+
+-- A person with both roles can see the third region's tile. With 4, 4
+-- and 5 pupils, a national total of 15 and the regional tile of 5
+-- leave only 2–4 as possible values for either hidden region.
+do $$
+declare
+  y uuid:=app.demo_id(990001);
+  viewer uuid:=app.demo_id(990002);
+  known_region uuid:=app.demo_id(990005);
+  regional_total jsonb;
+  national jsonb;
+begin
+  insert into school_years(id,label,starts_on,term2_starts_on,ends_on)
+    values(y,'Провера откривања','2040-09-01','2041-01-15','2041-08-31');
+  insert into users(id,first_name,last_name) values(viewer,'Пример','Проверовић');
+  insert into regions(id,name)
+    select app.demo_id(990002+i),'Провера области '||i from generate_series(1,3) i;
+  insert into memberships(user_id,role,region_id)
+    values(viewer,'ministry',null),(viewer,'region',known_region);
+  insert into schools(id,region_id,name)
+    select app.demo_id(990005+i),app.demo_id(990002+i),'Провера школе '||i from generate_series(1,3) i;
+  insert into app.school_oversight_daily(school_id,year_id,term,day,pupils,logged,planned,
+      under_minimum,unjustified,closed,classes,pending_exams,open_remarks,region_id,refreshed_at)
+    select app.demo_id(990005+i),y,'1',current_date,case when i=3 then 5 else 4 end,0,0,0,0,0,1,0,0,
+      app.demo_id(990002+i),now() from generate_series(1,3) i;
+  insert into app.region_oversight(region_id,year_id,term,metrics)
+    select region_id,y,'1',jsonb_build_object('pupils',pupils)
+    from app.school_oversight_daily where year_id=y;
+
+  perform app.set_request_context(viewer,null,null,null,app.request_role(),now()+interval '1 minute');
+  regional_total:=app.regional_oversight_tiles(known_region,y,'1')->'total'->'pupils';
+  national:=app.national_overview(y,'1');
+  if regional_total is distinct from '5'::jsonb or national->'total'->'pupils' is distinct from 'null'::jsonb then
+    raise exception 'combined regional and Ministry publication can narrow a protected cell';
+  end if;
+end $$;
 rollback;

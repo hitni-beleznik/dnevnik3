@@ -35,7 +35,7 @@ returns boolean language sql immutable set search_path=pg_catalog,public,app,pg_
 $$;
 
 create function app.publish_oversight_column(metric text, vals bigint[], marked boolean[], caps bigint[],
-  tile bigint, allow_partner boolean)
+  tile bigint, allow_partner boolean, other_view_visible boolean[] default null)
 returns table(shown bigint[],total bigint)
 language plpgsql stable set search_path=pg_catalog,public,app,pg_temp as $$
 declare
@@ -55,7 +55,8 @@ begin
   if total is not null and n>0 and (n<2 or amount<5 or app.oversight_column_unsafe(shown,lows,highs,total)) then
     if allow_partner then
       select i into partner from generate_subscripts(vals,1) i
-        where not marked[i] and vals[i]>=5 order by vals[i],i limit 1;
+        where not marked[i] and vals[i]>=5 and not coalesce(other_view_visible[i],false)
+        order by vals[i],i limit 1;
     end if;
     if partner is not null then
       shown[partner]:=null;
@@ -75,7 +76,7 @@ end $$;
 
 revoke all on function app.oversight_inferences(bigint[],bigint[],bigint[],bigint),
   app.oversight_column_unsafe(bigint[],bigint[],bigint[],bigint),
-  app.publish_oversight_column(text,bigint[],boolean[],bigint[],bigint,boolean) from public;
+  app.publish_oversight_column(text,bigint[],boolean[],bigint[],bigint,boolean,boolean[]) from public;
 
 create or replace function app.regional_disclosure(p_region uuid,p_year uuid,p_term term_no)
 returns table(id uuid,name text,level school_level,city text,pupils bigint,key text,
@@ -116,26 +117,33 @@ language plpgsql stable security definer set search_path=pg_catalog,public,app,p
 begin
   if not app.has_role(null,'ministry') then raise insufficient_privilege; end if;
   return (
-    with local_withheld as materialized (
-      select distinct r.id,d.key from (select id from regions where app.can_read_region(id)) r
+    with accessible as materialized (
+      select id from regions where app.can_read_region(id)
+    ), local_withheld as materialized (
+      select distinct r.id,d.key from accessible r
       cross join lateral app.regional_disclosure(r.id,p_year,p_term) d
       where d.unpaired and d.pupils>0
     ), cells as (
       select r.id,r.name,m.key,m.value,m.support,coalesce((o.metrics->>'pupils')::bigint,0) as pupils,
-        w.id is not null as withheld
-      from regions r left join app.region_oversight o on (o.region_id,o.year_id,o.term)=(r.id,p_year,p_term)
+        w.id is not null as withheld,a.id is not null and w.id is null as visible_elsewhere
+      from regions r left join accessible a using(id)
+      left join app.region_oversight o on (o.region_id,o.year_id,o.term)=(r.id,p_year,p_term)
       cross join lateral app.oversight_metrics(o.metrics) m
       left join local_withheld w on (w.id,w.key)=(r.id,m.key)
     ), columns as (
       select c.key,array_agg(c.id order by c.id) ids,array_agg(c.value order by c.id) vals,
         array_agg(c.withheld or app.oversight_hidden(c.key,c.value,c.support,c.pupils) order by c.id) marked,
+        array_agg(c.visible_elsewhere order by c.id) visible_elsewhere,
         array_agg(case when c.key='under_minimum' then c.pupils else 1000000000000 end order by c.id) caps,
         case when not bool_or(c.withheld) and not app.oversight_hidden(c.key,sum(c.value)::bigint,sum(c.support)::bigint,sum(c.pupils)::bigint)
           then app.oversight_round(c.key,sum(c.value)::bigint) end as tile
       from cells c group by c.key
     ), release as materialized (
       select col.key,col.ids,d.shown,d.total from columns col
-      cross join lateral app.publish_oversight_column(col.key,col.vals,col.marked,col.caps,col.tile,true) d
+      -- A suppression cannot protect another region if the same viewer
+      -- can recover that value from their own regional tile.
+      cross join lateral app.publish_oversight_column(col.key,col.vals,col.marked,col.caps,
+        col.tile,true,col.visible_elsewhere) d
     ), per_region as (
       select c.id,c.name,c.pupils=0 as structural_zero,jsonb_object_agg(c.key,flat.published) metrics
       from release d cross join lateral unnest(d.ids,d.shown) flat(id,published)

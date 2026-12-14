@@ -126,7 +126,8 @@ remaining published values can narrow a protected small cell. Tables do not
 publish sums across unlike measures. CSV and filters project the same
 suppression decisions for the whole region. A national view also withholds
 regional figures already withheld for a user who can read that region,
-and hides the corresponding national total.
+and hides the corresponding national total. It never uses the user's visible
+regional totals as secondary suppressions.
 The verify gate exercises randomized tables and the Belgrade fixture.
 Non-production publishing asserts the released bounds at runtime.
 
