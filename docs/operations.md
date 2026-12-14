@@ -105,33 +105,37 @@ environment cannot change it.
 ## Oversight disclosure
 
 The organizer set the disclosure rule on 14 December 2026. Region and Ministry
-views, CSV and KPI tiles round each published pupil count independently to the
-nearest multiple of five. Totals use the original counts, so adding displayed
-cells can give a different result. Any displayed rate uses the original numbers,
-rounded to a whole percent, and is withheld when its denominator is below ten.
+views, CSV and KPI tiles round published pupil, absence and pending exam
+counts independently to the nearest multiple of five. Lesson totals and
+KPI tiles use the same rounding. Regional school rows keep the exact lesson
+counts. Totals use the original counts. The displayed rows can therefore add up to a different
+number. Any rate uses the original numbers and is withheld below a denominator
+of ten.
 
-A pupil cell is suppressed as `< 5` when its count or its row complement is one
-through four. A positive subset that covers the entire row is suppressed too.
-A true zero is published unless its complement is one through four. A dash
-marks a structural zero when there are no pupils. Lesson, class and remark
-counts are operational counts. Absences and pending exams count events, with
-suppression based on the distinct pupils who contribute to them.
+A pupil cell of one through four is suppressed at any population. A cell with a
+complement of zero through four is also suppressed for a row of one through
+nine pupils. For absences and pending exams, both checks use the
+number of distinct pupils behind the event count. A structural zero is shown
+as a dash. Every suppressed cell is shown as „скривено” or „skriveno” in the
+selected script.
 
 When exactly one region's cell is suppressed, suppress the same cell in the
 smallest eligible region with at least five pupils. If there is no eligible
-region, suppress the national total. Region tiles use the regional aggregate.
-For example, school rows with 3 and 12 pupils under the minimum out of 12
-pupils each both suppress that cell. The region tile displays 15 of 25, after
-independent rounding of the original totals of 15 and 24. The regional filters
-change the visible school rows and the CSV selection. The regional tiles
-continue to represent the full region. Terms use the same release rule.
-Directors and class teachers retain their exact school-level views.
+region, suppress the national total. Regional absence and exam totals apply
+the same rule to the school rows, using a populated nonzero cell as the second
+suppression. Filters select rows after suppression. The tiles cover the whole
+region. Directors and class teachers retain their exact school-level views.
+
+The organizer accepted a residual disclosure at rounding boundaries. A true
+change from 13 to 12 between terms can be seen as a change from 15 to 10.
+Counts of one through four remain suppressed by the release rule.
 
 The worker updates the changed class and day, then publishes its school and
-applies a delta to the region. The screens show the age of the oldest contributing
-snapshot. To verify the 500 ms read and 50 ms refresh budgets, run `pnpm verify`
-with `D3_BELGRADE_SEED=1`. The default fixture records every fourth teaching day.
-`D3_BELGRADE_SCALE=4` generates the full term. Both scales have the same schools
-and class sizes. The worker reads one class day of source records per ordinary
-change. The full term adds up to four times as many cached daily inputs for the
-affected class, so the quarter-fixture timing does not measure that extra work.
+applies a delta to the region. The screens show the age of the oldest pending
+change for the selected year and scope. The age is hidden after the queue
+drains. Default `pnpm verify` checks the 500 ms read and 50 ms refresh budgets
+on a compact Belgrade fixture. It discards one warm-up per measurement and
+checks the median and maximum of seven warm samples. The maximum may be at
+most twice the budget. Set `D3_BELGRADE_SEED=1` to run the full Belgrade fixture.
+Its default scale records every fourth teaching day. Set `D3_BELGRADE_SCALE=4`
+to generate a full term.

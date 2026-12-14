@@ -30,7 +30,7 @@ x-postgres: &postgres
     - -c
     - wal_sender_timeout=10s
     - -c
-    - archive_mode=on
+    - archive_mode=${D3_ARCHIVE_MODE:-on}
     - -c
     - "archive_command=test -f /backups/wal/%f || (cp %p /backups/wal/%f.tmp && mv /backups/wal/%f.tmp /backups/wal/%f)"
   mem_limit: 512m

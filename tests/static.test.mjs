@@ -37,3 +37,12 @@ test('production refuses application test switches before startup', async () => 
   assert.throws(()=>assertRuntimeMode({DEMO_TEST_PUSH:'0'},false),/DEMO_TEST_PUSH/);
   assert.doesNotThrow(()=>assertRuntimeMode({DEMO_TEST_PUSH:'',D3_EID_ENABLED:'1'},false));
 });
+
+test('the public demo requires explicit decisions for new API routes [BUG-104]', async () => {
+  const { demoAllowed,requireDemoDecision } = await import('../apps/api/demo-policy.mjs');
+  assert.doesNotThrow(()=>requireDemoDecision('GET','/children'));
+  assert.doesNotThrow(()=>requireDemoDecision('POST','/school-office/register/enrol'));
+  assert.equal(demoAllowed.has('POST /school-office/register/enrol'),false);
+  assert.throws(()=>requireDemoDecision('POST','/children'),/demo decision/);
+  assert.throws(()=>requireDemoDecision('GET','/new-route'),/demo decision/);
+});

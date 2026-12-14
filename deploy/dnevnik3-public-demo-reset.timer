@@ -1,8 +1,8 @@
 [Unit]
-Description=Reset the Dnevnik3 public demo at 03:00 Belgrade time
+Description=Reset the Dnevnik3 public demo hourly, including 03:00 Belgrade time
 
 [Timer]
-OnCalendar=*-*-* 03:00:00 Europe/Belgrade
+OnCalendar=*-*-* *:00:00 Europe/Belgrade
 AccuracySec=1s
 Persistent=true
 

@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import { createClient } from 'redis';
 import { ZodError } from 'zod';
 import { totpRoutes } from './m3-totp.mjs';
+import { requireDemoDecision } from './demo-policy.mjs';
 import { publicDemoRoutes } from './public-demo.mjs';
 import { authRoutes } from './auth.mjs';
 import { pool } from './db.mjs';
@@ -44,12 +45,16 @@ const app = Fastify({
   disableRequestLogging:true, exposeHeadRoutes:false,bodyLimit:apiBodyLimit,trustProxy:publicDemo ? process.env.D3_DEMO_WEB_IP || false : 1,
 });
 enforceRouteSchemas(app);
+app.addHook('onRoute',route=>{
+  if (route.url.startsWith(prefix+'/')) requireDemoDecision(route.method,route.url.slice(prefix.length));
+});
 const security = createSecurity({ plane,redis,db,origin });
 const config = { plane,redis,db,origin,security };
 const counts = new Map();
 
 app.addHook('onRequest', async (request,reply) => {
   reply.headers({ ...securityHeaders,'content-security-policy':apiCsp,'cache-control':'no-store' });
+  if (publicDemo) reply.header('x-robots-tag','noindex, nofollow');
   if (['POST','PUT','PATCH','DELETE'].includes(request.method) && request.headers.origin !== origin) {
     throw new Failure(403,'origin_denied');
   }
@@ -69,6 +74,7 @@ app.setErrorHandler((error,request,reply) => {
     return reply.code(409).send({error:error.message});
   if (error.code==='23514' && ['register_job_exists','register_job_transfer','register_roll_taken','transfer_source_entries','hardware_address_required','hardware_request_expired'].includes(error.message))
     return reply.code(409).send({error:error.message});
+  if (error.code==='23514' && error.message==='demo_document_queue_full') return reply.code(429).send({error:error.message});
   if (['23505','23503','23514','23P01'].includes(error.code)) return reply.code(409).send({ error:'register_rule' });
   if ([400,413,415].includes(error.statusCode)) return reply.code(error.statusCode).send({ error:'invalid_input' });
   console.error(JSON.stringify({ event:'request_failed',plane,code:error.code ?? 'unknown',route:request.routeOptions?.url }));

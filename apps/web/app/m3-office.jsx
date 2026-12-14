@@ -35,6 +35,8 @@ const errors = { csv_header:'Проверите ред са називима к�
   rollback_report_required:'Потребна је пријава преузимања налога.',
   rollback_audit_unverified:'Траг измена мора бити проверен пре враћања.',
   rollback_unavailable:'Ниједна промена не може да се врати.',
+  demo_document_queue_full:'Ред за израду исправа је пун. Покушајте поново када се обраде захтеви.',
+  demo_restricted:'Ова радња није доступна у пробном дневнику.',
   invalid_input:'Проверите унете податке.',record_unavailable:'Запис није доступан.',school_role_required:'Немате приступ овој радњи.' };
 export const officeUrl = (page,scope,filters={})=>root+'/'+page+'?'+new URLSearchParams({...scope,...filters});
 export const textDate = value=>value?displayDate(value.slice(0,10)):'—';

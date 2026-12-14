@@ -135,8 +135,13 @@ export function registerOfficeRoutes(app,prefix,{security}) {
     return { ...row,demo };
   });
   command('/documents/issue',['secretary'],{...document,id:uuid,script:z.enum(['cyrl','latn']),duplicate:uuid.optional()},
-    (client,args,input)=>first(client,'select app.issue_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as id',
-      [...args,input.student,input.form,input.term,input.id,input.script,demo,input.duplicate ?? null]));
+    (client,args,input)=>{
+      const values=[...args,input.student,input.form,input.term,input.id,input.script];
+      if (process.env.D3_PUBLIC_DEMO==='1') return first(client,
+        'select app.issue_public_demo_document($1,$2,$3,$4,$5,$6,$7,$8) as id',[...values,input.duplicate??null]);
+      return first(client,'select app.issue_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as id',
+        [...values,demo,input.duplicate??null]);
+    });
   command('/documents/issue/class',['secretary'],{
     class:uuid,id:uuid,form:z.enum(['report_card','certificate','attestation']),term:document.term,script:z.enum(['cyrl','latn']),
   },(client,args,input)=>first(client,'select app.issue_class_documents($1,$2,$3,$4,$5,$6,$7,$8) as issued',

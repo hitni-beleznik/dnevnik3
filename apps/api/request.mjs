@@ -78,33 +78,53 @@ export function security({ plane, redis, db }) {
     await sessionRate(keys);
     const primary = isolated ? db.importRequests : credential ? db.auth : db.main;
     const replica = credential ? db.authStandby : db.standby;
-    let useStandby = plane === 'parent' && !write;
-    if (useStandby) {
-      // A byte-lag budget cannot detect a small but security-sensitive write,
-      // such as revoking a guardian. Fence at the primary before authorizing
-      // on the replica. Both the permission check and data read use one source.
-      const { rows:[{ lsn }] } = await db.auth.query('select pg_current_wal_insert_lsn() as lsn');
+    const begin = client => credential
+      ? client.query('select app.begin_credential_request($1,$2,$3)', [...keys,plane])
+      : client.query('select app.begin_request($1,$2)', keys);
+    const identity = async client => (await client.query(
+      'select app.current_user() as user_id,app.request_device() as device_id')).rows[0];
+    const pupils = async client => (await client.query(
+      `select school_id,student_id,app.is_guardian_of(student_id,school_id) as guardian
+        from app.parent_pupils() order by school_id,student_id`)).rows;
+    if (plane === 'parent' && !write) {
+      const current = await transaction(primary, async client => {
+        await begin(client);
+        return { identity:await identity(client), pupils:credential ? null : await pupils(client) };
+      },true,true);
+      await identityRate(current.identity);
+      let reading = false;
       try {
-        const { rows:[{ current }] } = await replica.query(
-          'select coalesce(pg_last_wal_replay_lsn()>=$1::pg_lsn,false) as current',[lsn]);
-        useStandby = current;
-      } catch {
-        useStandby = false;
+        return await transaction(replica, async client => {
+          if (credential) await standby(db.standby);
+          else await standby(client);
+          await begin(client);
+          // Check both snapshots before using any replica view. Revocations
+          // take effect immediately even if unrelated WAL is still replaying.
+          if (!credential && JSON.stringify(current.pupils) !== JSON.stringify(await pupils(client))) {
+            throw new Failure(503,'standby_not_current');
+          }
+          reading = true;
+          return work(client,keys,'standby');
+        },true,true);
+      } catch (error) {
+        if (reading && !['08000','08003','08006','57P01','57P02','57P03','ECONNRESET','EPIPE','40001'].includes(error.code)) throw error;
       }
+      return transaction(primary,async client => {
+        await begin(client);
+        return work(client,keys,'primary');
+      },true);
     }
-    return transaction(useStandby ? replica : primary, async client => {
+    return transaction(primary, async client => {
       if (budget) {
         await client.query("select set_config('statement_timeout',$1,true),set_config('transaction_timeout',$1,true)",[String(budget)]);
       }
-      if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
-      else await client.query('select app.begin_request($1,$2)', keys);
-      const { rows:[identity] } = await client.query('select app.current_user() as user_id,app.request_device() as device_id');
-      await identityRate(identity);
+      await begin(client);
+      await identityRate(await identity(client));
       if (plane === 'staff' && !credential) {
         const { rows: [permission] } = await client.query('select app.is_staff_anywhere() as allowed');
         if (!permission.allowed && !(await client.query("select app.has_regional_office() or app.has_role(null,'ministry') as allowed")).rows[0].allowed) throw new Failure(403, 'staff_required');
       }
-      return work(client, keys, useStandby ? 'standby' : 'primary');
+      return work(client, keys, 'primary');
     }, !write);
   }
   function setCookie(reply, session, secret, seconds) {

@@ -10,6 +10,7 @@ export function bindStaffSession(session) { staffSession = session; }
 
 export async function api(plane,path,{ method='GET',body,session=staffSession }={}) {
   const headers = {};
+  if (document.documentElement.lang==='sr-Latn') headers['x-dnevnik3-script']='latn';
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (plane === 'staff' && session) headers['x-dnevnik3-session'] = session;
   const response = await fetch((plane === 'staff' ? '/api/v1' : '/papi/v1') + path,{

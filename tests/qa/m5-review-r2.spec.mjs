@@ -89,10 +89,10 @@ test.describe('S36 round 2: differencing',() => {
     await drained();
     const { body } = await call(request,ministry,'GET','/oversight/national?year=' + year + '&term=1');
     info.annotations.push({ type:'national',description:JSON.stringify({ total:body.total,a:cells(body,a),b:cells(body,b),c:cells(body,c) }) });
-    expect(cells(body,c).under_minimum,'the regional cell itself is hidden').toBeNull();
+    expect(cells(body,c).under_minimum,'12 pupils meet the complement publication threshold').toBe(10);
     const { pupils:all,under_minimum:low } = body.total;
     expect(all === null || low === null || all === low || all - low >= 5,'national: ' + all + ' pupils, ' + low + ' under the minimum').toBe(true);
-    expect(body.total).toMatchObject({pupils:35,under_minimum:null});
+    expect(body.total).toMatchObject({pupils:35,under_minimum:35});
   });
 
   test('S36-R2 one hidden region is not worked out from the total when the other hidden region has no pupils [BUG-086]',async ({ request },info) => {
@@ -102,7 +102,7 @@ test.describe('S36 round 2: differencing',() => {
     absencesOfOne(schoolInYear(only,year,9),year);   // 12 pupils, 9 under the minimum, 6 absences of one pupil
     await drained();
     const { body } = await call(request,ministry,'GET','/oversight/national?year=' + year + '&term=1');
-    expect(cells(body,only)).toMatchObject({ pupils:10,under_minimum:null,unjustified:null });
+    expect(cells(body,only)).toMatchObject({ pupils:10,under_minimum:10,unjustified:null });
     const worked = {};
     for (const key of ['under_minimum','unjustified']) {
       // What a reader does: a hidden cell of a region with no pupils is zero; whatever is left of the total belongs to the rest.
@@ -150,16 +150,16 @@ test.describe('S36 round 2: differencing',() => {
 test.describe('S35 round 2: the regional view',() => {
   test('S35-R1 the CSV and the list hide the same cells; another year, term or filter never opens one',async ({ request }) => {
     const region = newRegion();
-    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (hidden)
+    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (published)
     const who = account('region',region);
     await drained();
     const base = '/oversight/region/' + region + '?year=' + YEAR + '&term=' + term();
     const list = (await call(request,who,'GET',base)).body.schools;
     expect(list.find(row => row.id === low.school)).toMatchObject({ pupils:10,under_minimum:null });
-    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:10,under_minimum:null });
+    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:10,under_minimum:10 });
     const csv = await (await request.get(origin + '/api/v1' + base + '&format=csv',{ headers:{ cookie:who.cookie,origin } })).text();
     const rows = csv.replace(/^﻿/u,'').split('\r\n').slice(1).map(line => line.split('","'));
-    expect(rows.map(row => row[6]).sort()).toEqual(['< 5','< 5']);
+    expect(rows.map(row => row[6]).sort()).toEqual(['10','скривено']);
     for (const filter of ['&level=primary','&city=' + encodeURIComponent(list[0].city ?? 'x')]) {
       for (const row of (await call(request,who,'GET',base + filter)).body.schools) {
         if (row.id === low.school) expect(row.under_minimum).toBeNull();
@@ -176,7 +176,6 @@ test.describe('S35 round 2: the regional view',() => {
     const url='/oversight/region/'+region+'?year='+YEAR+'&term='+term();
     const small=(await call(request,apiSession(user),'GET',url)).body;
     expect(small.total.under_minimum).toBeNull();
-    expect(small.small_tiles).toContain('under_minimum');
     schoolIn(region,12,0);   // 3 + 12 under the minimum
     await drained();
     await authenticator(context,page);
@@ -185,7 +184,7 @@ test.describe('S35 round 2: the regional view',() => {
     await expect(page.getByRole('link',{ name:'Преузми CSV' })).toBeVisible();
     const tile = page.locator('.m5-tiles div').filter({ hasText:'премало оцена' }).locator('dd');
     await expect(tile).toHaveText('15');
-    await expect(page.getByText(/Ажурирано пре \d+ мин/u)).toBeVisible();
+    await expect(page.getByText(/Ажурирано пре \d+ мин/u)).toHaveCount(0);
   });
 });
 

@@ -2,7 +2,7 @@
 begin;
 update regions set name='Београд · пробна школска управа' where id=app.demo_id(1);
 update school_years set starts_on=date_trunc('week',current_date-119)::date,
-  term2_starts_on=current_date+1 where id=app.demo_id(3);
+  term2_starts_on=current_date+30 where id=app.demo_id(3);
 update enrollments set enrolled_on=(select starts_on from school_years where id=app.demo_id(3))
 where school_id=app.demo_id(2);
 insert into calendar_days(school_year_id,day,kind)

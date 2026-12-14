@@ -321,3 +321,12 @@ body:has(.dialog[open]) { overflow:hidden; }
 @media (max-width:360px) {
   .demo-roles { grid-template-columns:1fr; }
 }
+
+
+.m5-oversight .office-table td:first-child {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+@media (min-width:1000px) {
+  .m5-oversight .office-table th:first-child { width: 10rem; }
+}

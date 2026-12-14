@@ -1,8 +1,8 @@
 'use client';
-import { useState } from 'react';
+import { useContext,useState } from 'react';
 import { name,displayDate } from './components.jsx';
 import { today } from './date-field.jsx';
-import { CalendarInput,Note,ResourceStatus,useResource } from './m2-shared.jsx';
+import { CalendarInput,Note,PublicDemoContext,ResourceStatus,useResource } from './m2-shared.jsx';
 import { ActionStatus,Select,Table,officeUrl,useOfficeAction } from './m3-office.jsx';
 import { PupilDetails } from './m4-card.jsx';
 
@@ -15,6 +15,7 @@ export const submit = handler => event => {
 };
 
 export function PupilRegister({t,scope,school,year}) {
+  const publicDemo=useContext(PublicDemoContext);
   const [search,setSearch]=useState('');
   const [mode,setMode]=useState('');
   const [pupil,setPupil]=useState(null);
@@ -26,7 +27,7 @@ export function PupilRegister({t,scope,school,year}) {
   const open=(person)=>{setPupil(person);changeMode('details');};
   return <div className="stack m4-page">
     <div className="actions">
-      {school.secretary&&<button aria-pressed={mode==='enrol'} onClick={()=>changeMode(mode==='enrol'?'':'enrol')}>{t('Упиши ученика')}</button>}
+      {!publicDemo&&school.secretary&&<button aria-pressed={mode==='enrol'} onClick={()=>changeMode(mode==='enrol'?'':'enrol')}>{t('Упиши ученика')}</button>}
       <button aria-pressed={mode==='transfers'} onClick={()=>changeMode(mode==='transfers'?'':'transfers')}>{t('Преласци између школа')}</button>
       {mode&&<button onClick={()=>{setPupil(null);changeMode('');}}>{t('Списак ученика')}</button>}
     </div>
@@ -42,7 +43,7 @@ export function PupilRegister({t,scope,school,year}) {
         <p>{t(row.direction==='in'?'Из школе':'У школу')} · {t(row.other_school)} · {row.source_label}{row.source_label&&row.class_label?' → ':''}{row.class_label}</p>
         <p>{displayDate(row.transfer_date)} · {t(states[row.status])}</p>
         {row.status==='pending'&&<p>{t('Важи до')} · {displayDate(row.expires_at)}</p>}
-        {school.secretary&&row.status==='pending'&&<div className="actions">
+        {!publicDemo&&school.secretary&&row.status==='pending'&&<div className="actions">
           {row.direction==='in'&&!row.own&&(row.class_label?<button className="primary" disabled={action.busy}
             onClick={()=>action.send('register/transfer/decision',{transfer:row.id,action:'accept'})}>{t('Прихвати')}</button>:
             <form className="actions" onSubmit={submit(({room})=>action.send('register/transfer/decision',
@@ -77,7 +78,7 @@ export function PupilRegister({t,scope,school,year}) {
           <Table t={t} headers={['Школа','Предмет','Оцена','Датум']} rows={details.data.marks.map(row=>[
             row.school_name,row.subject,row.value??row.descriptive,displayDate(row.graded_on)])}/>
         </>}
-        {school.secretary&&details.data.history[0]?.status==='active'&&details.data.details&&
+        {!publicDemo&&school.secretary&&details.data.history[0]?.status==='active'&&details.data.details&&
           <PupilMovement t={t} scope={scope} pupil={pupil} year={year} action={action}/>}
       </>}
     </section>}

@@ -12,24 +12,21 @@ values(app.demo_id(29993),app.demo_id(29989),app.demo_id(29991),'staff',sha256(c
       (app.demo_id(29994),app.demo_id(29990),app.demo_id(29992),'staff',sha256(convert_to(:'ministry_token','UTF8')),now()+interval '15 minutes')
 on conflict(id) do update set expires_at=excluded.expires_at,token_hash=excluded.token_hash;
 
--- Reconnect for each cold sample. The timeout covers the first aggregate
--- query and its execution plan. The sample also checks the rollups exist.
-\connect postgres postgres
-set session authorization api_staff;
-begin;
-select app.begin_request('60000000-0000-4000-8000-000000029993',:'region_token');
-set local statement_timeout='500ms';
-select $$select jsonb_array_length(app.regional_overview('60000000-0000-4000-8000-000000020001',
-  '60000000-0000-4000-8000-000000000003','1',null,null)) as region_schools$$ from generate_series(1,8)
-\gexec
-commit;
-
-\connect postgres postgres
-set session authorization api_staff;
-begin;
-select app.begin_request('60000000-0000-4000-8000-000000029994',:'ministry_token');
-set local statement_timeout='500ms';
-select $$select jsonb_array_length(app.national_overview('60000000-0000-4000-8000-000000000003','1')->'regions')
-  as national_regions$$ from generate_series(1,8)
-\gexec
-commit;
+-- Check disclosure on every generated school through the same function as
+-- the regional view. The HTTP benchmark owns timing and warm-up policy.
+do $$
+declare expected integer;
+declare published integer;
+begin
+  select count(*) into expected from schools
+    where id between app.demo_id(21001) and app.demo_id(21297);
+  select count(*) into published
+    from regions r cross join lateral app.regional_disclosure(r.id,app.demo_id(3),'1') c
+    where c.id between app.demo_id(21001) and app.demo_id(21297)
+      and c.key='under_minimum' and c.published>0;
+  if expected not in (2,297) or published<>expected then
+    raise exception 'Expected % numeric school cells, got %',expected,published;
+  end if;
+  raise notice 'Numeric under-minimum cells: % / % synthetic schools',published,expected;
+end
+$$;

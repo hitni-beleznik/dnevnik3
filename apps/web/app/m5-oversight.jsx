@@ -16,8 +16,20 @@ const metrics={
 const levels=[['primary','Основна'],['secondary','Средња'],['other','Друга']];
 const local=(path,filters)=>'/oversight'+path+'?'+new URLSearchParams(filters);
 const sensitive=new Set(['pupils','under_minimum','unjustified','pending_exams']);
-const formatted=(row,key,hidden)=>row[key]==null?hidden:row.structural_zero&&row[key]===0&&sensitive.has(key)
-  ? '—' : new Intl.NumberFormat('sr-RS').format(row[key]);
+const hiddenReason='Мање од 5 ученика, или скоро сви у малој групи; скривено ради заштите приватности';
+const formatted=(row,key,t)=>row.structural_zero&&row[key]===0&&sensitive.has(key)
+  ? '—' : row[key]==null?<span title={t(hiddenReason)}>{t('скривено')}</span>
+  : new Intl.NumberFormat('sr-RS').format(row[key]);
+
+function usePendingAge(resource) {
+  const pending = Boolean(resource.data?.pending_since);
+  const {reload} = resource;
+  useEffect(()=>{
+    if (!pending) return;
+    const refresh = setInterval(reload,15000);
+    return ()=>clearInterval(refresh);
+  },[pending,reload]);
+}
 
 function Disclosure({t,updated}) {
   const [now,setNow]=useState(Date.now);
@@ -27,15 +39,16 @@ function Disclosure({t,updated}) {
   },[]);
   const minutes=updated?Math.max(0,Math.floor((now-Date.parse(updated))/60000)):null;
   return <div className="muted">
-    <p>{t('Бројеви ученика заокружени на 5 ради заштите приватности')}</p>
-    {minutes===null?<p>{t('Подаци још нису ажурирани.')}</p>:
+    <p>{t('Бројеви ученика, изостанака и испита заокружени на 5 ради заштите приватности')}</p>
+    <p>{t(hiddenReason)}</p>
+    {minutes!==null&&
       <p>{t('Ажурирано пре')} {minutes} {t('мин')}</p>}
   </div>;
 }
 
-function Tiles({t,values,small=[]}) {
+function Tiles({t,values}) {
   return <dl className="m5-tiles">{Object.entries(metrics).map(([key,label])=><div className="panel" key={key}>
-    <dt>{t(label)}</dt><dd>{formatted(values,key,small.includes(key)?'< 5':'—')}</dd>
+    <dt>{t(label)}</dt><dd>{formatted(values,key,t)}</dd>
   </div>)}</dl>;
 }
 
@@ -82,6 +95,7 @@ function Region({t,region,period,latin}) {
   const [page,setPage]=useState(0);
   const path='/region/'+region;
   const directory=useResource('staff',local(path,period));
+  usePendingAge(directory);
   const cities=[...new Set(directory.data?.schools.map(row=>row.city).filter(Boolean))].sort();
   const filters={...period,...(level&&{level}),...(city&&{city})};
   const schools=(directory.data?.schools??[]).filter(row=>(!level||level===row.level)&&(!city||city===row.city));
@@ -97,8 +111,10 @@ function Region({t,region,period,latin}) {
         <Select t={t} label="Општина" items={cities.map(city=>[city,city])} value={city} onChange={event=>{setCity(event.target.value);setPage(0);}} optional wrap/>
         <a className="document-download" href={'/api/v1'+local(path,{...filters,format:'csv',script:latin?'latn':'cyrl'})}>{t('Преузми CSV')}</a>
       </div>
-      <Disclosure t={t} updated={directory.data.refreshed_at}/>
-      <Tiles t={t} values={school??total} small={school?[]:directory.data.small_tiles}/>
+      <Disclosure t={t} updated={directory.data.pending_since}/>
+      <Tiles t={t} values={school?{
+        ...school,logged:Math.round(school.logged/5)*5,planned:Math.round(school.planned/5)*5,
+      }:total}/>
       {school&&<section className="panel stack">
         <h2>{t(school.name)}</h2>
         <button onClick={()=>setSelected('')}>{t('Све школе')}</button>
@@ -111,7 +127,7 @@ function Region({t,region,period,latin}) {
         <Table t={t} headers={['Школа','Општина',...Object.values(metrics)]}
           rows={schools.slice(page*pageSize,(page+1)*pageSize).map(row=>[
             <button key={row.id} onClick={()=>setSelected(row.id)}>{t(row.name)}</button>,
-            row.city??'—',...Object.keys(metrics).map(key=>formatted(row,key,'< 5'))])}/>
+            row.city??'—',...Object.keys(metrics).map(key=>formatted(row,key,t))])}/>
         {schools.length>pageSize&&<div className="actions">
           <button disabled={page===0} onClick={()=>setPage(page-1)}>{t('Претходна страна')}</button>
           <span>{page*pageSize+1}–{Math.min(schools.length,(page+1)*pageSize)} / {schools.length}</span>
@@ -124,15 +140,14 @@ function Region({t,region,period,latin}) {
 
 function National({t,period}) {
   const resource=useResource('staff',local('/national',period));
+  usePendingAge(resource);
   return <>
     <ResourceStatus t={t} resource={resource}/>
     {resource.data&&<>
-      <Disclosure t={t} updated={resource.data.refreshed_at}/>
-      <Tiles t={t} values={{...resource.data.total,structural_zero:resource.data.structural_zero}}
-        small={resource.data.small_tiles}/>
-      <p className="muted">{t('Мале вредности су приказане као „< 5”. Црта означава скривен збир.')}</p>
+      <Disclosure t={t} updated={resource.data.pending_since}/>
+      <Tiles t={t} values={{...resource.data.total,structural_zero:resource.data.structural_zero}}/>
       <Table t={t} headers={['Школска управа',...Object.values(metrics)]} rows={resource.data.regions.map(row=>[
-        t(row.name),...Object.keys(metrics).map(key=>formatted({...row.metrics,structural_zero:row.structural_zero},key,'< 5'))])}/>
+        t(row.name),...Object.keys(metrics).map(key=>formatted({...row.metrics,structural_zero:row.structural_zero},key,t))])}/>
     </>}
   </>;
 }

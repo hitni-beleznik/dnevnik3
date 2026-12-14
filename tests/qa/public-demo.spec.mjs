@@ -101,6 +101,62 @@ if (enabled) test.describe('public demo',()=>{
     expect((await signIn(request,staff,'teacher',{publicKey:'bad'})).status()).toBe(401);
   });
 
+  test('robots exclusions and demo write limits survive the proxy',async ({request},info)=>{
+    const prefix=process.env.D3_DEMO_NETWORK_PREFIX;
+    expect(prefix).toBeTruthy();
+    for (const origin of [staff,parent]) {
+      for (const path of ['/','/robots.txt','/route-that-does-not-exist']) {
+        const response=await request.get(origin+path);
+        expect(response.headers()['x-robots-tag']).toBe('noindex, nofollow');
+        if (path==='/robots.txt') expect(await response.text()).toContain('Disallow: /');
+      }
+    }
+    const source=info.project.name==='mobile'?'2001:db8:20:1::1':'2001:db8:20:2::1';
+    const signed=await signIn(request,staff,'secretary',{},source);
+    expect(signed.status()).toBe(200);
+    const headers={origin:staff,cookie:signed.headers()['set-cookie'].split(';')[0],'x-forwarded-for':source};
+    for (const path of ['/documents/issue/class','/register/enrol','/register/leave','/register/transfer','/register/transfer/decision']) {
+      expect((await request.post(staff+'/api/v1/school-office'+path,{headers,data:{}})).status()).toBe(403);
+    }
+    for (let n=2;n<=30;n++) expect((await signIn(request,staff,'secretary',{},source.replace(/1$/,n.toString(16)))).status()).toBe(200);
+    expect((await signIn(request,staff,'secretary',{},source.replace(/1$/,'ffff'))).status()).toBe(429);
+  });
+
+  test('document queue has per-session and global limits [BUG-100]',async ({request},info)=>{
+    test.skip(info.project.name!=='desktop'||!demoEnv);
+    test.setTimeout(120000);
+    const stack = args => run('deploy/demo-stack.sh',[demoEnv,...args]);
+    const source='192.0.2.220';
+    await stack(['stop','worker']);
+    try {
+      const session = async () => {
+        const response=await signIn(request,staff,'secretary',{},source);
+        expect(response.status()).toBe(200);
+        return {origin:staff,cookie:response.headers()['set-cookie'].split(';')[0],'x-forwarded-for':source};
+      };
+      const issue = (headers,documentId=randomUUID()) => request.post(staff+'/api/v1/school-office/documents/issue',{
+        headers,data:{id:documentId,school:id(2),year:id(3),student:id(176),form:'attestation',script:'cyrl'},
+      });
+      const first=await session();
+      const last=randomUUID();
+      for (let n=0;n<4;n++) expect((await issue(first)).status()).toBe(200);
+      expect((await issue(first,last)).status()).toBe(200);
+      expect((await issue(first,last)).status()).toBe(200);
+      const full=await issue(first);
+      expect(full.status()).toBe(429);
+      expect(await full.json()).toEqual({error:'demo_document_queue_full'});
+      for (let n=0;n<9;n++) {
+        const headers=await session();
+        for (let doc=0;doc<5;doc++) expect((await issue(headers)).status()).toBe(200);
+      }
+      const global=await issue(await session());
+      expect(global.status()).toBe(429);
+      expect(await global.json()).toEqual({error:'demo_document_queue_full'});
+    } finally {
+      await stack(['start','worker']);
+    }
+  });
+
   test('picker and session banner support keyboard, both scripts and narrow viewports',async ({page},info)=>{
     const dir = resolve(process.env.QA_OUTPUT??'test-results/qa','public-demo-screenshots');
     await mkdir(dir,{recursive:true});
@@ -190,7 +246,8 @@ if (enabled) test.describe('public demo',()=>{
     await context.setOffline(false);
     await save.dblclick({noWaitAfter:true}).catch(()=>{});
     await expect(dialog).toBeHidden();
-    expect(await sql("select count(*) from grades where note='Проба ноћног ресетовања'")).toBe('1');
+    expect(await sql("select count(*) from grades where note='Проба ноћног ресетовања'")).toBe('0');
+    expect(await sql("select count(*) from grades where note='Пример текста у демо режиму'")).toBe('1');
 
     await sql("update sessions set created_at=now()-interval '61 minutes',expires_at=now()-interval '1 minute' where id='"+accountBefore.session+"'");
     expect((await request.get(staff+'/api/v1/home',{headers:auth})).status()).toBe(401);
@@ -213,6 +270,7 @@ if (enabled) test.describe('public demo',()=>{
     expect(await counts()).toBe(before);
     expect(await sql("select count(*) from grades where note='Проба ноћног ресетовања'")).toBe('0');
     expect(await sql('select count(*) from sessions')).toBe('0');
+    expect(await sql('select count(*) from app.demo_document_requests')).toBe('0');
     expect((await request.get(staff+'/api/v1/home',{headers:auth})).status()).toBe(401);
     expect((await signIn(request,staff,'teacher')).status()).toBe(200);
   });

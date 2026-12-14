@@ -33,7 +33,7 @@ const types = { js:'text/javascript',css:'text/css',html:'text/html; charset=utf
 
 function proxy(req,res,hostname,path) {
   const headers = { host:hostname };
-  for (const name of ['origin','content-type','content-length','x-dnevnik3-session']) {
+  for (const name of ['origin','content-type','content-length','x-dnevnik3-session','x-dnevnik3-script']) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
   if (hostname === 'api-staff' || hostname === 'api-parent') {
@@ -67,9 +67,14 @@ function proxy(req,res,hostname,path) {
 }
 
 createServer(async (req,res) => {
+  if (publicDemo) res.setHeader('X-Robots-Tag','noindex, nofollow');
   for (const [name,value] of Object.entries(securityHeaders)) res.setHeader(name,value);
   res.setHeader('content-security-policy',apiCsp);
   const path = requestPath(req.url);
+  if (publicDemo && path==='/robots.txt' && ['GET','HEAD'].includes(req.method)) {
+    res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});
+    return res.end('User-agent: *\nDisallow: /\n');
+  }
   if (!path) return res.writeHead(404).end();
   if (!publicDemo && process.env.DEMO_TEST_PUSH === '1' && path.startsWith('/__test/push/')) return proxy(req,res,'push-sink',req.url);
   if (!publicDemo && process.env.DEMO_TEST_EID==='1'&&process.env.DEMO_TEST_PUSH==='1'&&path==='/__test/eid/authorize')

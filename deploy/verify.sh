@@ -36,17 +36,22 @@ docker compose down -v --remove-orphans
 export PARENT_ORIGIN="$PUBLIC_ORIGIN"
 docker compose up -d --build
 wait_for_api
-if [[ ${D3_BELGRADE_SEED:-0} == 1 ]]; then
-  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -v scale="${D3_BELGRADE_SCALE:-1}" -f /project/seed/belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-seed.log"
-  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-benchmark.log"
-  docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-oversight-change.sql 2>&1 | tee "$VERIFY_OUTPUT/oversight-change.log"
-  node seed/benchmark-belgrade.mjs | tee "$VERIFY_OUTPUT/belgrade-http.log"
-fi
 bash deploy/verify-security.sh bundle
 docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f - <tests/schema/m2-council.sql 2>&1 | tee "$VERIFY_OUTPUT/schema-m2.log"
 node --test tests/integration.test.mjs | tee "$VERIFY_OUTPUT/integration.log"
 docker compose logs --no-color >"$VERIFY_OUTPUT/compose-integration.log"
 bash deploy/verify-security.sh logs "$VERIFY_OUTPUT/compose-integration.log"
+
+if [[ ${D3_BELGRADE_SEED:-0} == 1 ]]; then
+  fixture=(-v "scale=${D3_BELGRADE_SCALE:-1}")
+else
+  fixture=(-v scale=1 -v verify_fixture=1)
+  export D3_BELGRADE_COMPACT=1
+fi
+docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres "${fixture[@]}" -f /project/seed/belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-seed.log"
+docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-benchmark.log"
+docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-oversight-change.sql 2>&1 | tee "$VERIFY_OUTPUT/oversight-change.log"
+node seed/benchmark-belgrade.mjs | tee "$VERIFY_OUTPUT/belgrade-http.log"
 
 docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')

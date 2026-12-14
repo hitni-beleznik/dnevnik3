@@ -2,9 +2,13 @@
 Description=Restore the Dnevnik3 public demo seed
 Requires=docker.service
 After=docker.service
+StartLimitIntervalSec=15min
+StartLimitBurst=2
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/dnevnik3
 ExecStart=/opt/dnevnik3/deploy/demo-reset.sh /etc/dnevnik3/public-demo.env
 TimeoutStartSec=5min
+Restart=on-failure
+RestartSec=30s

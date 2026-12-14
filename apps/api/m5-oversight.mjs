@@ -13,7 +13,7 @@ const schoolMetrics=['name','level','city',...metrics];
 const headers=['Школа','Врста школе','Општина','Ученици','Уписани часови','Планирани часови',
   'Ученици са премало оцена','Неоправдани изостанци','Закључена одељења','Одељења',
   'Испити на чекању','Примедбе без одговора'];
-const disclosure='Бројеви ученика заокружени на 5 ради заштите приватности';
+const disclosure='Бројеви ученика, изостанака и испита заокружени на 5 ради заштите приватности';
 const sensitive=new Set(['pupils','under_minimum','unjustified','pending_exams']);
 const levels={primary:'Основна',secondary:'Средња',other:'Друга'};
 
@@ -36,7 +36,7 @@ export function oversightRoutes(app,prefix,{security}) {
     if (format==='csv') {
       const t=script==='latn'?translate:value=>value;
       const lines=[[...headers,disclosure].map(value=>csvCell(t(value))).join(','),...result.schools.map(row=>
-        schoolMetrics.map(key=>csvCell(key==='level'?t(levels[row.level]):row.structural_zero&&row[key]===0&&sensitive.has(key)?'—':row[key]===null&&metrics.includes(key)?'< 5':
+        schoolMetrics.map(key=>csvCell(key==='level'?t(levels[row.level]):row.structural_zero&&row[key]===0&&sensitive.has(key)?'—':row[key]===null&&metrics.includes(key)?t('скривено'):
           typeof row[key]==='string'?t(row[key]):row[key])).concat(csvCell('')).join(','))];
       return reply.type('text/csv; charset=utf-8').header('content-disposition','attachment; filename="dnevnik-region.csv"')
         .send('\uFEFF'+lines.join('\r\n'));

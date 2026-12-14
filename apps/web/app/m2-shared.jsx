@@ -1,5 +1,5 @@
 'use client';
-import { useCallback,useEffect,useState } from 'react';
+import { createContext,useContext,useId,useCallback,useEffect,useState } from 'react';
 import { api } from './client.mjs';
 import { save,saved } from './local.mjs';
 import { Back,displayDate } from './components.jsx';
@@ -49,8 +49,19 @@ export function ResourceStatus({ t,resource }) {
   if (resource.data === undefined) return <p role="status">{t('Учитавање…')}</p>;
 }
 
+export const PublicDemoContext = createContext(false);
+
+export function DemoTextNotice({t,id}) {
+  const demo = useContext(PublicDemoContext);
+  return demo&&<small id={id} className="muted">{t('Унети текст се у пробном дневнику замењује примером.')}</small>;
+}
+
 export function Note({ t,label = 'Напомена',name = 'note',required = false,defaultValue,maxLength = 2000 }) {
-  return <label>{t(label)}<textarea name={name} defaultValue={defaultValue} maxLength={maxLength} rows={3} required={required}/></label>;
+  const id=useId();
+  const demo=useContext(PublicDemoContext);
+  const field=<label>{t(label)}<textarea name={name} defaultValue={defaultValue} maxLength={maxLength} rows={3} required={required}
+    aria-describedby={demo?id:undefined}/></label>;
+  return demo?<div>{field}<DemoTextNotice t={t} id={id}/></div>:field;
 }
 
 export function CalendarInput({ t,label = 'Датум',name = 'date',value,onChange,defaultValue,required = true,min,max }) {

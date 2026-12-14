@@ -1,8 +1,8 @@
 'use client';
-import { useState } from 'react';
+import { useContext,useState } from 'react';
 import { forms } from '../../../packages/domain/documents.mjs';
 import { name,displayDate } from './components.jsx';
-import { useResource,ResourceStatus,Note } from './m2-shared.jsx';
+import { useResource,ResourceStatus,Note,PublicDemoContext } from './m2-shared.jsx';
 import { ActionStatus,Select,Table,officeUrl,useOfficeAction } from './m3-office.jsx';
 import { submit } from './m4-register.jsx';
 
@@ -28,6 +28,7 @@ function DocumentPreview({t,preview}) {
 }
 
 export function Documents({t,scope,school,latin}) {
+  const publicDemo=useContext(PublicDemoContext);
   const [search,setSearch]=useState('');
   const [selection,setSelection]=useState(null);
   const [form,setForm]=useState('');
@@ -57,7 +58,7 @@ export function Documents({t,scope,school,latin}) {
         <button className="primary">{t('Прикажи нацрт')}</button>
       </form>
     </section>}
-    {school.secretary&&resource.data?.classes?.length>0&&<section className="panel stack">
+    {!publicDemo&&school.secretary&&resource.data?.classes?.length>0&&<section className="panel stack">
       <h2>{t('Исправе за цело одељење')}</h2>
       <form className="m4-fields" onSubmit={submit(input=>{action.setStatus('');setBatch({...input,id:crypto.randomUUID()});})}>
         <Select t={t} name="class" label="Одељење за исправе" items={resource.data.classes.map(row=>[row.id,row.label])} wrap/>
@@ -109,11 +110,11 @@ export function Documents({t,scope,school,latin}) {
           {row.ready?<a className="document-download" href={'/api/v1'+officeUrl('documents/pdf',scope,{id:row.id})}
             aria-label={t('Преузми PDF')+' · '+row.serial_no}>{t('Преузми PDF')}</a>:
             <span>{t(row.failed?'PDF није направљен.':'PDF се припрема.')}</span>}
-          {row.failed&&<button disabled={action.busy} onClick={()=>action.send('documents/retry',{id:row.id})}>
+          {!publicDemo&&row.failed&&<button disabled={action.busy} onClick={()=>action.send('documents/retry',{id:row.id})}>
             {t('Поново направи PDF')}</button>}
           {row.status==='issued'&&school.secretary&&!row.duplicate_of&&!confirm&&<button
             onClick={()=>requestConfirmation({student:row.student_id,form:row.form_type,term:row.term??undefined},row.id)}>{t('Издај дупликат')}</button>}
-          {row.status==='issued'&&school.director&&(cancel===row.id?
+          {!publicDemo&&row.status==='issued'&&school.director&&(cancel===row.id?
             <form className="stack" onSubmit={submit(async ({reason})=>{
               if (await action.send('documents/cancel',{id:row.id,reason})) setCancel(null);
             })}>

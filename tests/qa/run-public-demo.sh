@@ -2,7 +2,7 @@
 # Run only public demo specs on a disposable, independently named deployment.
 set -euo pipefail
 export QA_PUBLIC_DEMO=1
-: "${D3_RUN_ID:?Set a unique run ID}" "${D3_DEMO_NETWORK_PREFIX:?Set a free 10.214.x prefix}"
+: "${D3_RUN_ID:?Set a unique run ID}" "${D3_DEMO_NETWORK_PREFIX:?Set a free IPv4 network prefix}"
 export QA_OUTPUT="${QA_OUTPUT:-test-results/qa-public-$D3_RUN_ID}"
 mkdir -p "$QA_OUTPUT"
 export QA_PUBLIC_DEMO_ENV=$(realpath "$QA_OUTPUT/.public-demo.env")
@@ -43,7 +43,7 @@ docker_bin=$(command -v docker)
 compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "compose"}}{{.Path}}{{end}}{{end}}')
 docker run --rm --init --network host --ipc host \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-  -e QA_PUBLIC_DEMO -e QA_PUBLIC_DEMO_ENV -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e QA_OUTPUT \
+  -e D3_DEMO_NETWORK_PREFIX -e QA_PUBLIC_DEMO -e QA_PUBLIC_DEMO_ENV -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e QA_OUTPUT \
   -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \

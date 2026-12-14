@@ -1,4 +1,5 @@
 'use client';
+import { DemoTextNotice } from './m2-shared.jsx';
 import { useEffect,useId,useRef,useState } from 'react';
 import { ArrowLeft,BookOpen,CalendarDays,Check,ChevronRight,ClipboardList,CloudOff,Plus,Users } from 'lucide-react';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -264,6 +265,7 @@ export function GradeDialog({ t,entry,student,onSave,open,onOpenChange }) {
           <option key={key} value={key}>{t(label)}</option>)}</select></label>
           <DateField t={t}/></div>
         <label>{t('Напомена')}<textarea name="note" maxLength={300}/></label>
+        <DemoTextNotice t={t}/>
         <div className="actions"><button type="submit" className="primary" disabled={busy || !value}>{t('Сачувај оцену')}</button>
           <button type="button" disabled={busy} onClick={()=>onOpenChange(false)}>{t('Откажи')}</button></div>
       </form>}

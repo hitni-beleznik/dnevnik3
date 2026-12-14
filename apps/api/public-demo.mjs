@@ -1,3 +1,6 @@
+import { isIP } from 'node:net';
+import { demoAllowed } from './demo-policy.mjs';
+import { demoText } from '../../packages/domain/demo-text.mjs';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { deviceKey } from './auth.mjs';
@@ -10,8 +13,15 @@ const duration = 3600;
 const maxText = 2000;
 const demoSchool = '60000000-0000-4000-8000-000000000002';
 const mutations = new Set(['POST','PUT','PATCH','DELETE']);
-const blocked = /^\/(?:auth|me|devices|push-key|push-subscriptions|guardian-invites|students\/photo|school-office\/(?:jisp|setup|hardware-requests|access|rollback))(?:\/|$)/;
-const oversightWrite = /^\/oversight(?:\/|$)/;
+const freeText = {
+  '/class-office/minutes':['note'],
+  '/justifications':['healthDetail'],
+  '/messages':['text'],
+  '/school-office/exams':['format','reason'],
+  '/school-office/inspection':['note'],
+  '/school-office/inspection/reply':['note'],
+  '/students/notes':['notes'],
+};
 
 function checkWrite(value,depth=0) {
   if (depth > 20 || (typeof value === 'string' && value.length > maxText)) {
@@ -27,6 +37,23 @@ function checkWrite(value,depth=0) {
   }
 }
 
+export function demoRateAddress(address) {
+  if (isIP(address)!==6) return address;
+  const [host]=address.split('%');
+  const [left,right]=host.split('::');
+  const parse=part=>(part || '').split(':').filter(Boolean).flatMap(word=>{
+    if (isIP(word)!==4) return [parseInt(word,16)];
+    const [a,b,c,d]=word.split('.').map(Number);
+    return [a*256+b,c*256+d];
+  });
+  const start=parse(left),end=parse(right);
+  const words=right===undefined?start:[...start,...Array(8-start.length-end.length).fill(0),...end];
+  if (words.slice(0,5).every(word=>word===0)&&words[5]===65535) {
+    return [words[6]>>8,words[6]&255,words[7]>>8,words[7]&255].join('.');
+  }
+  return words.slice(0,4).join(':')+'/64';
+}
+
 export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   const role = plane === 'staff'
     ? z.enum(['teacher','class_teacher','director','secretary','region','ministry'])
@@ -37,29 +64,29 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   app.addHook('onRequest',async request => {
     const route = request.routeOptions.url ?? request.url.split('?')[0];
     if (!route.startsWith(prefix + '/')) return;
-    const path = route.slice(prefix.length);
-    const write = mutations.has(request.method);
-    if (write) await security.rate('public-demo-write',request.ip,120);
-    if (route === login && request.method === 'POST') return;
-    if (route === sessions && request.method === 'DELETE') return;
-    // Allow locale reads for the normal register views, but never update a shared identity.
-    if (path === '/me/preferences' && !write) return;
-    if (blocked.test(path) || (write && oversightWrite.test(path))) throw new Failure(403,'demo_restricted');
+    if (mutations.has(request.method)) await security.rate('public-demo-write',demoRateAddress(request.ip),120);
+    if (!demoAllowed.has(request.method+' '+route.slice(prefix.length))) throw new Failure(403,'demo_restricted');
   });
 
   app.addHook('preValidation',async request => {
     const route = request.routeOptions.url;
     if (!route?.startsWith(prefix + '/') || !mutations.has(request.method)) return;
     if (route === sessions && request.body?.mode !== 'self') throw new Failure(403,'demo_restricted');
-    if (route === prefix + '/school-office/register/transfer/decision' ||
-        (route === prefix + '/school-office/register/transfer' && request.body?.destination)) {
-      throw new Failure(403,'demo_restricted');
-    }
     checkWrite(request.body);
   });
 
+  app.addHook('preHandler',async request => {
+    const route = request.routeOptions.url;
+    if (!route?.startsWith(prefix+'/') || !mutations.has(request.method)) return;
+    for (const field of freeText[route.slice(prefix.length)] ?? []) {
+      if (typeof request.body?.[field] === 'string' && request.body[field].trim()) {
+        request.body[field]=demoText(request.headers['x-dnevnik3-script']);
+      }
+    }
+  });
+
   app.post(login,body(z.strictObject({role,device:uuid,publicKey:z.base64url().max(200)})),async (request,reply) => {
-    await security.rate('public-demo-login',request.ip,30);
+    await security.rate('public-demo-login',demoRateAddress(request.ip),30);
     const input = request.body;
     const key = Buffer.from(input.publicKey,'base64url');
     deviceKey(key);
@@ -78,7 +105,7 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
       if (plane === 'staff') {
         await db.sync.query('select app.initialize_device_sync($1,$2,$3)',[input.device,session,secret]);
       } else {
-        // The parent plane reads credentials and data from its standby.
+        // Let the new demo session reach the standby before the first read.
         for (let attempt=0;;attempt++) {
           const {rowCount} = await db.authStandby.query('select id from sessions where id=$1',[session]);
           if (rowCount) break;

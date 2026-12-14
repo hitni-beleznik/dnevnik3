@@ -97,7 +97,7 @@ test.describe('S36 Ministry: disclosure control',() => {
     expect(cells(overview,empty)).toMatchObject({pupils:0,under_minimum:0,unjustified:0,classes:0});
     expect(overview.total.under_minimum).toBeGreaterThanOrEqual(9);
     absences(fixtures(newRegion(),4),false); // second primary suppression releases the other region
-    expect(cells(await fetchNational(),large)).toMatchObject({under_minimum:5,unjustified:6});
+    expect(cells(await fetchNational(),large)).toMatchObject({under_minimum:5,unjustified:5});
     const inspector=account('region',small);
     const route='/oversight/region/'+small+'?year='+year+'&term=1';
     expect((await call(request,inspector,'GET',route)).body.schools[0]).toMatchObject({pupils:10,under_minimum:null,classes:1,unjustified:null});
@@ -116,9 +116,9 @@ test.describe('S36 Ministry: disclosure control',() => {
   test('S36-N1 the pupil count next to „under the minimum” gives the hidden complement away [BUG-074]',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
-    schoolIn(region,12,3);  // 9 under the minimum, 3 with enough marks
+    schoolIn(region,9,3);  // 6 under the minimum, 3 with enough marks
     const shown = cells(await national(request,ministry),region);
-    // 12 − 9 = 3 pupils: a cell below five recovered by subtraction inside one row.
+    // The small group has a true complement of three.
     const complement = shown.pupils === null || shown.under_minimum === null ? null : shown.pupils - shown.under_minimum;
     expect(complement === null || complement >= 5,'pupils ' + shown.pupils + ', under the minimum ' + shown.under_minimum).toBe(true);
   });
@@ -126,7 +126,7 @@ test.describe('S36 Ministry: disclosure control',() => {
   test('S36-N2 hides a pupil outcome when every pupil is in that outcome [BUG-074]',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
-    schoolIn(region,12,0);
+    schoolIn(region,9,0);
     const shown = cells(await national(request,ministry),region);
     expect(shown).toMatchObject({pupils:10,under_minimum:null});
   });

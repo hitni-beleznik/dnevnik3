@@ -73,7 +73,7 @@ const national = async (request,who,year,half = '1') =>
   (await call(request,who,'GET','/oversight/national?year=' + year + '&term=' + half)).body;
 
 test.describe('Disclosure rule, round 3',() => {
-  test.fail('S35-R3 the hidden absences of one school are not the regional tile minus the rows shown [BUG-093]',async ({ request },info) => {
+  test('S35-R3 the hidden absences of one school are not the regional tile minus the rows shown [BUG-093]',async ({ request },info) => {
     const region = newRegion();
     const year = ownYear(offset());
     const hidden = schoolInYear(region,year,0);
@@ -88,6 +88,39 @@ test.describe('Disclosure rule, round 3',() => {
     const worked = body.total.unjustified === null || shown.includes(null) ? null
       : body.total.unjustified - shown.reduce((sum,value) => sum + value,0);
     expect(worked,'worked out for the hidden school').toBeNull();
+  });
+
+  test('S35-R6 a school of 300 publishes 300 pupils without enough marks at the start of term [BUG-095]',async ({ request }) => {
+    const year = ownYear(offset());
+    const region = newRegion();
+    const school = schoolInYear(region,year,300,300);
+    await drained();
+    const listing = await regional(request,account('region',region),region,year);
+    expect(listing.schools.find(row=>row.id===school.school)).toMatchObject({pupils:300,under_minimum:300});
+    expect(listing.pending_since).toBeNull();
+    const ministry = await national(request,account('ministry'),year);
+    expect(ministry.regions.find(row=>row.id===region).metrics.under_minimum).toBe(300);
+  });
+
+  test('S35-R7 freshness follows the oldest pending change in scope [BUG-097]',async () => {
+    const year = ownYear(offset());
+    const region = newRegion();
+    const elsewhere = newRegion();
+    const school = schoolInYear(region,year,0).school;
+    const otherSchool = schoolInYear(elsewhere,year,0).school;
+    await drained();
+    const first='2001-01-01T04:05:06.000Z';
+    const older='2001-01-01T03:05:06.000Z';
+    const [, [pending], , [empty]]=sqlMany([
+      [`insert into app.oversight_dirty(school_id,year_id,queued_at)
+        values ($1,$3,$4),($1,$3,now()),($2,$3,$5)`,[school,otherSchool,year,first,older]],
+      [`select app.oversight_pending_since($1,$2) as region,
+        app.oversight_pending_since($1,null) as national`,[year,region]],
+      ['delete from app.oversight_dirty where year_id=$1',[year]],
+      ['select app.oversight_pending_since($1,$2) as pending',[year,region]],
+    ]);
+    expect(pending).toEqual({region:first,national:older});
+    expect(empty.pending).toBeNull();
   });
 
   test.fail('S36-R5 two terms that differ by one pupil cannot be told apart, at any count [BUG-094]',async ({ request },info) => {
@@ -206,7 +239,7 @@ test.describe('Disclosure rule, round 3',() => {
 });
 
 test.describe('CSV and screen, round 3',() => {
-  test('S35-R5 the CSV shows what the list shows: rounded pupil counts, „< 5” and „—”, and no exact count anywhere',async ({ request }) => {
+  test('S35-R5 the CSV shows what the list shows: rounded pupil counts, „скривено” and „—”, and no exact count anywhere',async ({ request }) => {
     const region = newRegion();
     const year = ownYear(offset());
     absences(schoolInYear(region,year,3,13),year,6,1);     // 13 pupils (→ 15), 3 under the minimum (hidden)
@@ -221,7 +254,7 @@ test.describe('CSV and screen, round 3',() => {
     expect(body.total).toMatchObject({ pupils:30,under_minimum:10 });
     const csv = await (await request.get(origin + '/api/v1' + base + '&format=csv',{ headers:{ cookie:who.cookie,origin } })).text();
     const rows = csv.replace(/^﻿/u,'').split('\r\n').slice(1).map(line => line.split('","'));
-    expect(rows.map(row => row[3] + '/' + row[6]).sort()).toEqual(['15/5','15/< 5','—/—'].sort());
+    expect(rows.map(row => row[3] + '/' + row[6]).sort()).toEqual(['15/5','15/скривено','—/—'].sort());
     expect(csv).toContain('заокружени на 5');
   });
 });
@@ -251,5 +284,8 @@ test.describe('Parent reads, round 3',() => {
     writer.kill();
     info.annotations.push({ type:'sources',description:JSON.stringify({ idle,busy }) });
     expect(idle.standby ?? 0).toBeGreaterThan(0);
+    const served=(busy.standby??0)+(busy.primary??0);
+    expect(served).toBeGreaterThan(0);
+    expect((busy.standby??0)/served).toBeGreaterThanOrEqual(0.95);
   });
 });

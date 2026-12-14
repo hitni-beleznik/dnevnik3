@@ -10,11 +10,11 @@ export function pool(url, max = 6) {
   return instance;
 }
 
-export async function transaction(db, work, readOnly = false) {
+export async function transaction(db, work, readOnly = false, consistent = false) {
   const client = await db.connect();
   let unusable = false;
   try {
-    await client.query(readOnly ? 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY' : 'BEGIN ISOLATION LEVEL READ COMMITTED');
+    await client.query(readOnly ? (consistent ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY') : 'BEGIN ISOLATION LEVEL READ COMMITTED');
     const result = await work(client);
     await client.query('COMMIT');
     return result;

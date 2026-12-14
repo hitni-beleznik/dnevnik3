@@ -8,7 +8,11 @@
 \set belgrade_region 1
 \set scale_fixture false
 \else
+\if :{?verify_fixture}
+\set school_count 2
+\else
 \set school_count 297
+\endif
 \set belgrade_region 20001
 \set scale_fixture true
 \endif

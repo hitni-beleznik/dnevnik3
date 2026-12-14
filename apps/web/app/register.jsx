@@ -20,6 +20,7 @@ import { StudentData } from './m4-card.jsx';
 import { SchoolContext } from './m4-context.jsx';
 import { Oversight } from './m5-oversight.jsx';
 import { DemoPicker } from './public-demo.jsx';
+import { PublicDemoContext } from './m2-shared.jsx';
 import { SchoolOffice } from './m3-office.jsx';
 
 const identity = text => text;
@@ -446,7 +447,7 @@ export default function Register() {
     <header className="top"><div className="top-inner">
       <button className="brand plain" onClick={()=>navigate({ view:'home' })}><img src="/mark.svg" alt="" width="34" height="34"/>
         <span>{t('Дневник3')}</span></button>
-      {account && plane==='staff' && <SchoolContext key={account.session} t={t} context={context}
+      {account && plane==='staff' && !['region','national','national-calendar','codebooks'].includes(view) && <SchoolContext key={account.session} t={t} context={context}
         schools={schools} years={years} classes={classes} subjects={subjects} onChange={()=>{if (!view.startsWith('office')) goHome();}}/>}
       <nav aria-label={t('Подешавања')}>
         {account && plane==='staff' && <button className={'sync badge ' + (conflicts?'bad':waiting||offline?'warn':'good')}
@@ -459,6 +460,7 @@ export default function Register() {
         {account?.demo && <button className="plain square" aria-label={t('Одјави ме')} onClick={logout}><LogOut size={20}/></button>}
       </nav>
     </div></header>
+    <PublicDemoContext.Provider value={Boolean(account?.demo)}>
     <main className={account?'shell':'shell login-shell'}>
       {notice && <div className="notice" role="status">{t(notice)}</div>}
       {!ready ? <p className="muted">{t('Учитавање…')}</p> : !account ?
@@ -555,6 +557,7 @@ export default function Register() {
           }
         </>}
     </main>
+    </PublicDemoContext.Provider>
   </>;
 }
 

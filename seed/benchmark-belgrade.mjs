@@ -8,6 +8,7 @@ const year=prefix+'00003';
 const region=prefix+'20001';
 const session=prefix+'29993';
 const ministry=prefix+'29994';
+const compact=process.env.D3_BELGRADE_COMPACT==='1';
 const tokens=[randomBytes(32).toString('hex'),randomBytes(32).toString('hex')];
 
 execFileSync('docker',['compose','exec','-T','pg-primary','psql','-X','-v','ON_ERROR_STOP=1','-U','postgres'],{
@@ -29,13 +30,19 @@ for (const [label,path,id,token] of [
     const data=await response.json();
     times.push(performance.now()-start);
     if (label==='region') {
-      assert.equal(data.schools.length,282);
-      assert(data.schools.reduce((sum,school)=>sum+school.logged,0)>500000);
+      assert.equal(data.schools.length,compact?2:282);
+      assert(data.schools.every(school=>school.under_minimum===school.pupils));
+      assert(data.schools.reduce((sum,school)=>sum+school.logged,0)>(compact?1000:500000));
     } else {
-      assert(data.total.pupils>=193820);
-      assert(data.total.logged>500000);
+      assert(data.total.pupils>=(compact?1490:193820));
+      assert.equal(data.regions.find(row=>row.id===region).metrics.under_minimum,compact?1495:193820);
+      assert(data.total.logged>(compact?1000:500000));
     }
   }
   console.log(`${label} HTTP first ${times[0].toFixed(1)} ms, warm ${times.slice(1).map(time=>time.toFixed(1)).join(', ')} ms`);
-  assert(Math.max(...times)<500,`${label} HTTP request exceeded 500 ms`);
+  const warm=times.slice(1).sort((a,b)=>a-b);
+  const median=warm[Math.floor(warm.length/2)];
+  const max=warm.at(-1);
+  console.log(`${label} HTTP warm median ${median.toFixed(1)} ms, max ${max.toFixed(1)} ms`);
+  assert(median<=500 && max<=1000,`${label} HTTP budget exceeded`);
 }

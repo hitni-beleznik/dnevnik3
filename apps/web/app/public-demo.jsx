@@ -16,7 +16,7 @@ export function DemoPicker({t,latin,plane,origins,busy,signIn}) {
   return <section className="panel login demo-login">
     <div className="icon-tile"><BookOpen size={25}/></div>
     <h1>{t('Пробај као')}</h1>
-    <p className="muted">{t('Ово није званични систем. Сви подаци су измишљени. Пробни дневник се враћа на почетно стање сваке ноћи у 03:00.')}</p>
+    <p className="muted">{t('Ово није званични систем. Сви подаци су измишљени. Пробни дневник се враћа на почетно стање сваког сата, укључујући 03:00.')}</p>
     <div className="demo-roles">
       {roles.filter(([role])=>plane==='staff'||role==='parent').map(([role,label]) =>
         role==='parent'&&plane==='staff'

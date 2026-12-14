@@ -1,3 +1,4 @@
+import { demoSyncPayload } from '../../packages/domain/demo-text.mjs';
 import { body,params } from './routes.mjs';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
@@ -95,10 +96,11 @@ async function apply(client, op, operation) {
       assignment.actor,operation.value,operation.kind,operation.date,operation.note,operation.corrects]);
 }
 
-async function ingest(client, op, keys) {
+async function ingest(client, op, keys, demoScript) {
   const params = [op.school,op.year,op.id,op.device,op.seq,new Date(op.time*1000),JSON.stringify(op.payload)];
   const der = rawToDer(Buffer.from(op.signature,'base64url'));
   const validated = payload.safeParse(op.payload);
+  if (demoScript && validated.success) validated.data = demoSyncPayload(validated.data,demoScript);
   const verifyFrame = (material, message) => {
     if (!material || !verify('sha256',message,
       createPublicKey({ key:material.public_key,format:'der',type:'spki' }),der)) {
@@ -135,7 +137,7 @@ async function ingest(client, op, keys) {
       const priorRaw = hasControls && (await client.query(
         'select 1 from sync_envelopes where school_year_id=$1 and op_id=$2 and payload=$3',
         [op.year,op.id,params[6]])).rowCount;
-      if (hasControls && !priorRaw) {
+      if (demoScript || (hasControls && !priorRaw)) {
         receipt = await transformed(material.message,validated.success ? validated.data : {},
           validated.success ? null : 'invalid_operation');
       } else {
@@ -201,7 +203,8 @@ export function syncRoutes(app, prefix, { security, db }) {
           for (const op of envelopes) {
             if (op.device !== envelopes[0].device) throw new Failure(400,'mixed_devices');
             if (expected && op.payload.type !== expected) throw new Failure(400,'wrong_operation_type');
-            results.push(await ingest(client, op, keys));
+            results.push(await ingest(client, op, keys, process.env.D3_PUBLIC_DEMO==='1'
+              ? request.headers['x-dnevnik3-script'] ?? 'cyrl' : null));
           }
           await client.query('select app.complete_device_sync($1,$2,$3)', [envelopes[0].device,...keys]);
           return { results };

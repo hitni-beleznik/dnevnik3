@@ -18,10 +18,39 @@ services:
   mailpit:
     networks: !override [front]
     ports: !reset []
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: 250
+    tmpfs:
+      - /data:size=${D3_DEMO_MAIL_SIZE:?Use demo-stack.sh},mode=1777
+volumes:
+  primary:
+    driver_opts: &demo-db
+      type: tmpfs
+      device: tmpfs
+      o: "size=${D3_DEMO_DATABASE_SIZE:?Use demo-stack.sh},mode=0700"
+  standby:
+    driver_opts: *demo-db
+  backups:
+    driver_opts: &demo-aux
+      type: tmpfs
+      device: tmpfs
+      o: "size=${D3_DEMO_AUX_SIZE:?Use demo-stack.sh},mode=0700"
+  attestations:
+    driver_opts:
+      <<: *demo-aux
+      o: "size=${D3_DEMO_AUX_SIZE:?Use demo-stack.sh},mode=0700,uid=1000,gid=1000"
+  health-keys:
+    driver_opts: *demo-aux
+  valkey:
+    driver_opts:
+      <<: *demo-aux
+      o: "size=${D3_DEMO_AUX_SIZE:?Use demo-stack.sh},mode=0755"
+
 networks:
   data:
     ipam:
-      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX:?Set a free 10.214.x prefix}.0/28"}]
+      config: [{subnet: "${D3_DEMO_NETWORK_PREFIX:?Set a free IPv4 network prefix}.0/28"}]
   front:
     ipam:
       config: [{subnet: "${D3_DEMO_NETWORK_PREFIX}.16/28"}]

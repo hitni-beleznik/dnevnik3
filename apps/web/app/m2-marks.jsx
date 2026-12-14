@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { displayDate,today } from './date-field.jsx';
 import { currentTerm,MinimumWarning } from './m2-minimum.jsx';
 import { name } from './components.jsx';
-import { behaviourLabels,CalendarInput,Note,ResourceStatus,Screen,termLabel,useResource } from './m2-shared.jsx';
+import { behaviourLabels,CalendarInput,DemoTextNotice,Note,ResourceStatus,Screen,termLabel,useResource } from './m2-shared.jsx';
 
 const outcomes = {
   understands:'Разуме појмове',applies:'Примењује научено',explains:'Образлаже поступак',
@@ -141,6 +141,7 @@ function AssessmentForm({ t,draft,submit }) {
       {templates.map(text=><option value={text} key={text}>{t(text)}</option>)}
     </select></label>
     <label>{t('Процена')}<textarea required rows={4} maxLength={2000} value={note} onChange={event=>setNote(event.target.value)}/></label>
+    <DemoTextNotice t={t}/>
     <div className="actions">
       <button value="draft" disabled={busy}>{t('Сачувај нацрт')}</button>
       <button value="final" className="primary" disabled={busy}>{t('Заврши процену')}</button>

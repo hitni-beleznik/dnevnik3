@@ -6,8 +6,7 @@ available only within the stack, and the worker has no egress network.
 
 Save this as `/etc/dnevnik3/public-demo.env` with mode `0600` and replace the
 example mail key with the output of `openssl rand -hex 32`. The two origins
-must match the URLs seen by visitors. Use a free `10.214.x` network prefix and
-web port.
+must match the URLs seen by visitors. Use a free IPv4 network prefix (three octets) and web port.
 
 ```bash
 D3_RUN_ID=eval
@@ -19,9 +18,20 @@ D3_DEMO_PROXY_IP=10.214.73.65
 MAIL_LINK_KEY=<replace-with-generated-hex>
 ```
 
-Serve both origins over HTTPS through your local reverse proxy to
-`127.0.0.1:43279`. Preserve the original HTTP Host. Configure the proxy to
-replace `X-Forwarded-For` with the verified client IP as a single address.
+Use this Caddy block when Caddy is directly internet-facing. It preserves Host
+and overwrites any incoming forwarding address with the connected client
+address. [Caddy reverse proxy documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
+
+```caddyfile
+dnevnik3.uuu.rs, roditelj.dnevnik3.uuu.rs {
+    header X-Robots-Tag "noindex, nofollow"
+    reverse_proxy 127.0.0.1:43279 {
+        header_up Host {hostport}
+        header_up X-Forwarded-For {remote_host}
+    }
+}
+```
+
 `D3_DEMO_PROXY_IP` is the proxy's immediate source address as seen by the web
 container. For a host proxy through Docker's ingress bridge this is typically
 the ingress gateway, the address ending in `.65`. Use the observed address
@@ -40,10 +50,19 @@ production artifact rejects this switch. The role sessions expire after
 connection for writes. Visitors using the same role share a synthetic
 identity and can see changes within the demo school until reset. Public demo
 writes are limited to that school and to 120 requests per IP per minute on
-each plane, with a tighter sign-in limit of 30 per IP per minute. Text
-fields have a server-side cap of 2,000 UTF-16 code units or the route's lower
-limit. Uploads, account-security actions, cross-school transfer writes and
-national publishing are disabled.
+each plane, with a tighter sign-in limit of 30 per IP per minute. IPv6
+addresses share the limit within their /64. Visitor text is replaced with a
+fixed Serbian example. Pupil enrolment, departure and transfers, name changes,
+uploads, account-security actions and national publishing are disabled.
+
+Only individual documents may be issued. The queue holds at most five waiting
+documents per session and 50 globally. Rendered PDFs live in the primary
+database, which is limited to 1 GiB. The standby has a separate 1 GiB limit.
+The renderer has 128 MiB of temporary storage and 128 MiB of shared memory.
+Uploads are disabled. The Mailpit database is limited to 64 MiB and 250
+messages. Valkey, backups, health keys and attestations each have a separate
+64 MiB volume. The public demo disables WAL archiving. These size limits apply
+to disposable, memory-backed storage.
 
 The reset briefly takes the public stack offline. It recreates the primary,
 standby, WAL, Valkey and attestation volumes and restarts Mailpit with an
@@ -52,9 +71,9 @@ fixture. Existing sessions end when these volumes are removed. A failed
 startup can be retried with the manual reset command after resolving the
 reported Docker or seed error.
 
-## Nightly reset
+## Hourly reset
 
-The supplied systemd timer uses Belgrade time, including daylight saving
+The supplied systemd timer runs every hour, including 03:00 Belgrade time,, including daylight saving
 changes. Its service expects the checkout at `/opt/dnevnik3` and the
 environment file at `/etc/dnevnik3/public-demo.env`. Adjust the service paths
 to suit your installation before enabling it.
@@ -70,4 +89,12 @@ For a local test stack, remove its containers and synthetic volumes when done.
 
 ```bash
 deploy/demo-stack.sh /etc/dnevnik3/public-demo.env down -v
+```
+
+
+To stop the public demo immediately and prevent the timer from bringing it back,
+run the following from the dedicated checkout.
+
+```bash
+sudo systemctl stop dnevnik3-public-demo-reset.timer dnevnik3-public-demo-reset.service && deploy/demo-stack.sh /etc/dnevnik3/public-demo.env down
 ```

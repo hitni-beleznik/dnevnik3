@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { name,displayDate } from './components.jsx';
 import { today } from './date-field.jsx';
-import { CalendarInput,Note,ResourceStatus,useResource } from './m2-shared.jsx';
+import { CalendarInput,DemoTextNotice,Note,ResourceStatus,useResource } from './m2-shared.jsx';
 import { ActionStatus,Select,Table,officeUrl,useOfficeAction } from './m3-office.jsx';
 import { submit } from './m4-register.jsx';
 
@@ -66,7 +66,7 @@ function NewExam({t,year,annual,action,onCreated}) {
       <Select t={t} label="Испитни рок" name="term" items={Object.entries(terms).filter(([id])=>id!=='other'||kind!=='makeup')}/>
       <CalendarInput t={t} label="Почетак рока" name="starts" min={year.starts_on}/>
       <CalendarInput t={t} label="Крај рока" name="ends" min={year.starts_on}/>
-      {annual&&<label>{t('Програм и правила за ову годину')}<input name="format" maxLength={160} required/></label>}
+      {annual&&<label>{t('Програм и правила за ову годину')}<input name="format" maxLength={160} required/><DemoTextNotice t={t}/></label>}
     </div>
     <button className="primary" disabled={action.busy}>{t('Сачувај рок')}</button>
   </form>;
