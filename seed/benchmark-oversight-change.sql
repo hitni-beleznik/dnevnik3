@@ -1,6 +1,10 @@
 \set ON_ERROR_STOP on
 -- PERF-R1. A fixed-size class/day supplies the source facts at either
 -- fixture scale. Only the cached inputs for that class grow with the term.
+-- The bulk fixture builds these tables after its initial ANALYZE. Bring
+-- their estimates up to date before timing a steady-state worker refresh.
+analyze app.oversight_class_days,app.oversight_classes,app.oversight_people,
+  app.school_oversight_daily,app.oversight_dirty;
 begin;
 select pg_advisory_xact_lock(hashtextextended('oversight-refresh',0));
 do $$
