@@ -120,10 +120,11 @@ selected script.
 
 Regional and Ministry tables use the same column admission and audit.
 A column with suppressed values can publish its total only if at least
-two suppressed cells hide five or more combined counts. When necessary, secondary suppression chooses the
-smallest eligible count of at least five. A total is withheld if the
-remaining published values can narrow a protected small cell. Tables do not
-publish sums across unlike measures. CSV and filters project the same
+two suppressed cells hide five or more combined counts. If the suppressed
+cells do not meet that minimum, secondary suppression chooses the smallest
+eligible count of at least five. A total is withheld if the remaining
+published values can narrow a protected small cell. Tables do not publish
+sums across unlike measures. CSV and filters project the same
 suppression decisions for the whole region. A national view also withholds
 regional figures already withheld for a user who can read that region,
 and hides the corresponding national total. It never uses the user's visible

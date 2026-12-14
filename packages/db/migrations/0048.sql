@@ -52,7 +52,7 @@ begin
   into shown,lows,highs,n,amount from generate_subscripts(vals,1) i;
 
   total:=tile;
-  if total is not null and n>0 and (n<2 or amount<5 or app.oversight_column_unsafe(shown,lows,highs,total)) then
+  if total is not null and n>0 and (n<2 or amount<5) then
     if allow_partner then
       select i into partner from generate_subscripts(vals,1) i
         where not marked[i] and vals[i]>=5 and not coalesce(other_view_visible[i],false)
@@ -64,8 +64,11 @@ begin
       n:=n+1;
       amount:=amount+vals[partner];
     end if;
-    if n<2 or amount<5 or app.oversight_column_unsafe(shown,lows,highs,total) then total:=null; end if;
+    if n<2 or amount<5 then total:=null; end if;
   end if;
+  -- When suppression meets the count rule, an unsafe total is the only
+  -- part that needs to be withheld. Keep the remaining cells published.
+  if total is not null and n>0 and app.oversight_column_unsafe(shown,lows,highs,total) then total:=null; end if;
   if current_setting('app.audit_oversight',true)='on' and
     (app.oversight_column_unsafe(shown,lows,highs,total)
       or (total is not null and n>0 and (n<2 or amount<5))) then
@@ -98,7 +101,7 @@ language sql stable set search_path=pg_catalog,public,app,pg_temp as $$
       array_agg(case when c.key='under_minimum' then c.pupils else 1000000000000 end order by c.id) as caps,
       c.key<>'under_minimum' or coalesce(bool_or(c.value between 1 and 4 and c.hidden),false) as partners
     from cells c group by c.key
-  ), released as (
+  ), released as materialized (
     select col.key,flat.id,flat.published,
       d.total is null as unpaired
     from columns col
