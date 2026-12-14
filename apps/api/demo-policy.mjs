@@ -149,3 +149,23 @@ export function requireDemoDecision(method,path) {
   const key=method+' '+path;
   if (demoAllowed.has(key) === demoDenied.has(key)) throw new Error('Missing or conflicting public demo decision: '+key);
 }
+
+// Classify every signed operation, including those available only via sync.
+export const demoOperationAllowed = new Set([
+  'lesson','grade','lesson_update','lesson_delete','grade_delete','bulk_grades',
+  'test_create','test_update','test_delete','activity','homework','homework_update',
+  'homework_delete','descriptive','proposal','proposal_update','absence_decision',
+  'change_request','change_decision',
+]);
+export const demoOperationDenied = new Set([
+  'discipline_open','discipline_hearing','discipline_decision','discipline_execution',
+  'council_open','council_close','council_reopen_request','council_reopen_approve',
+]);
+
+export function requireDemoOperationDecisions(types) {
+  for (const type of types) {
+    if (demoOperationAllowed.has(type) === demoOperationDenied.has(type)) {
+      throw new Error('Missing or conflicting public demo operation decision: '+type);
+    }
+  }
+}

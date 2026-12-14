@@ -1,3 +1,4 @@
+import { demoOperationAllowed,requireDemoOperationDecisions } from './demo-policy.mjs';
 import { demoSyncPayload } from '../../packages/domain/demo-text.mjs';
 import { body,params } from './routes.mjs';
 import { createHash, createPublicKey, verify } from 'node:crypto';
@@ -187,7 +188,12 @@ async function ingest(client, op, keys, demoScript) {
 }
 
 export function syncRoutes(app, prefix, { security, db }) {
+  const publicDemo = process.env.D3_PUBLIC_DEMO === '1';
+  if (publicDemo) requireDemoOperationDecisions(payload.options.map(option => option.shape.type.value));
   async function push(request, envelopes, expected) {
+    if (publicDemo && envelopes.some(op => !demoOperationAllowed.has(op.payload.type))) {
+      throw new Failure(403,'demo_restricted');
+    }
     const keys = security.authenticate(request);
     await security.sessionRate(keys);
     let rateChecked = false;
@@ -203,7 +209,7 @@ export function syncRoutes(app, prefix, { security, db }) {
           for (const op of envelopes) {
             if (op.device !== envelopes[0].device) throw new Failure(400,'mixed_devices');
             if (expected && op.payload.type !== expected) throw new Failure(400,'wrong_operation_type');
-            results.push(await ingest(client, op, keys, process.env.D3_PUBLIC_DEMO==='1'
+            results.push(await ingest(client, op, keys, publicDemo
               ? request.headers['x-dnevnik3-script'] ?? 'cyrl' : null));
           }
           await client.query('select app.complete_device_sync($1,$2,$3)', [envelopes[0].device,...keys]);

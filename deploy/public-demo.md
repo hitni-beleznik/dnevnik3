@@ -49,14 +49,17 @@ production artifact rejects this switch. The role sessions expire after
 60 minutes. The register keeps their signing keys in memory and needs a
 connection for writes. Visitors using the same role share a synthetic
 identity and can see changes within the demo school until reset. Public demo
-writes are limited to that school and to 120 requests per IP per minute on
-each plane, with a tighter sign-in limit of 30 per IP per minute. IPv6
-addresses share the limit within their /64. Visitor text is replaced with a
+writes are limited to that school. Across both planes, each address can hold
+three live sessions and make 120 read and 120 write requests per minute. The
+deployment allows 600 writes per minute globally, counting operations
+individually in a sync batch. IPv6 addresses share these address limits within
+their /64. Visitor text is replaced with a
 fixed Serbian example. Pupil enrolment, departure and transfers, name changes,
 uploads, account-security actions and national publishing are disabled.
 
 Only individual documents may be issued. The queue holds at most five waiting
-documents per session and 50 globally. Rendered PDFs live in the primary
+documents per session, ten per address and 50 globally. CPU limits total two
+cores across all services. Each service also has a container memory limit. Rendered PDFs live in the primary
 database, which is limited to 1 GiB. The standby has a separate 1 GiB limit.
 The renderer has 128 MiB of temporary storage and 128 MiB of shared memory.
 Uploads are disabled. The Mailpit database is limited to 64 MiB and 250
@@ -73,7 +76,7 @@ reported Docker or seed error.
 
 ## Hourly reset
 
-The supplied systemd timer runs every hour, including 03:00 Belgrade time,, including daylight saving
+The supplied systemd timer runs every hour, including 03:00 Belgrade time, including daylight saving
 changes. Its service expects the checkout at `/opt/dnevnik3` and the
 environment file at `/etc/dnevnik3/public-demo.env`. Adjust the service paths
 to suit your installation before enabling it.
@@ -96,5 +99,14 @@ To stop the public demo immediately and prevent the timer from bringing it back,
 run the following from the dedicated checkout.
 
 ```bash
-sudo systemctl stop dnevnik3-public-demo-reset.timer dnevnik3-public-demo-reset.service && deploy/demo-stack.sh /etc/dnevnik3/public-demo.env down
+sudo systemctl disable --now dnevnik3-public-demo-reset.timer
+sudo systemctl stop dnevnik3-public-demo-reset.service
+deploy/demo-stack.sh /etc/dnevnik3/public-demo.env down
+```
+
+To bring it back, start the stack with the following commands.
+
+```bash
+deploy/demo-stack.sh /etc/dnevnik3/public-demo.env up -d --no-build
+sudo systemctl enable --now dnevnik3-public-demo-reset.timer
 ```

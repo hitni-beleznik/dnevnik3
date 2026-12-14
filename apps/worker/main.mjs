@@ -2,13 +2,13 @@ import { assertRuntimeMode } from '../../packages/domain/test-switches.mjs';
 import { documentTasks } from './documents.mjs';
 import { importTasks } from './imports.mjs';
 import { mailTasks } from './mail.mjs';
-import { run, Logger } from 'graphile-worker';
+import { makeWorkerUtils, run, Logger } from 'graphile-worker';
 import { createClient } from 'redis';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { p256 } from '@noble/curves/nist.js';
 import webpush from 'web-push';
-import { pool } from '../api/db.mjs';
+import { pool,transaction } from '../api/db.mjs';
 import { approvedPushEndpoint } from '../api/parent.mjs';
 
 const db = pool(process.env.JOBS_DB, 4);
@@ -42,14 +42,21 @@ try {
   if (error.code !== 'EEXIST') throw error;
 }
 
-async function signatures() {
-  const { rows } = await db.query(`
+function boundedJob(work) {
+  return () => transaction(db,async client => {
+    await client.query("set local lock_timeout = '3s'");
+    return work(client);
+  });
+}
+
+async function signatures(client) {
+  const { rows } = await client.query(`
     select q.* from app.sync_signature_queue q where not exists (
       select from app.checked_signatures c where (c.school_year_id,c.op_id)=(q.school_year_id,q.op_id)
     ) order by q.received_at limit 250`);
   for (const row of rows) {
     const args = [row.school_year_id,row.op_id];
-    const { rows: [material] } = await db.query('select * from app.sync_signature_material($1,$2)',args);
+    const { rows: [material] } = await client.query('select * from app.sync_signature_material($1,$2)',args);
     let valid = false;
     try {
       const pub = createPublicKey({ key:material.public_key,format:'der',type:'spki' }).export({ format:'jwk' });
@@ -62,7 +69,7 @@ async function signatures() {
       console.error(JSON.stringify({ event:'receipt_signature_failed',id:row.op_id }));
       continue;
     }
-    await db.query('insert into app.checked_signatures(school_year_id,op_id) values($1,$2) on conflict do nothing',args);
+    await client.query('insert into app.checked_signatures(school_year_id,op_id) values($1,$2) on conflict do nothing',args);
   }
 }
 
@@ -127,12 +134,32 @@ async function deadLetter(connection,key,task,attempts) {
   if (result.rowCount) console.error(JSON.stringify({ event:'jobs_dead_letter',task,attempts }));
 }
 const tasks = {
-  signatures,anchors,...(publicDemo?{}:{notifications}),expire:() => db.query('select app.expire_transfers()'),
-  oversight:() => db.query('select app.refresh_oversight()'),
+  signatures:boundedJob(signatures),anchors,...(publicDemo?{}:{notifications}),expire:() => db.query('select app.expire_transfers()'),
+  oversight:boundedJob(client => client.query('select app.refresh_oversight()')),
   imports:importTasks(db,importDb),
   documents:documentTasks(db),
   mail:mailTasks(db,deadLetter),
 };
+// This service owns the entire Graphile queue. The direct connection keeps the
+// lease through transactions. If the primary goes away, exit before another
+// process can acquire the lease and recover the queued jobs.
+const leaseDb = pool(process.env.QUEUE_DB,1);
+const lease = await leaseDb.connect();
+lease.on('error', () => process.exit(1));
+const { rows:[owner] } = await lease.query(
+  "select pg_try_advisory_lock(hashtextextended('dnevnik3-worker',0)) as acquired");
+if (!owner.acquired) throw new Error('worker_already_running');
+
+const utils = await makeWorkerUtils({ connectionString:process.env.QUEUE_DB });
+try {
+  await utils.migrate();
+  const { rows } = await lease.query(
+    'select distinct locked_by from graphile_worker.jobs where locked_by is not null');
+  if (rows.length) await utils.forceUnlockWorkers(rows.map(row => row.locked_by));
+} finally {
+  await utils.release();
+}
+
 const runner = await run({
   connectionString:process.env.QUEUE_DB,concurrency:2,pollInterval:1000,
   logger:new Logger(() => (level) => {
@@ -164,6 +191,8 @@ const importTicker=setInterval(()=>runner.addJob('imports',{},{
 try { await runner.promise; } finally {
   clearInterval(importTicker);
   clearInterval(ticker);
+  lease.release(true);
+  await leaseDb.end();
   await redis.quit();
   await Promise.all([db.end(),queueDb.end(),importDb.end()]);
 }

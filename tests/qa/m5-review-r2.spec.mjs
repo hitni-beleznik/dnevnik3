@@ -150,19 +150,19 @@ test.describe('S36 round 2: differencing',() => {
 test.describe('S35 round 2: the regional view',() => {
   test('S35-R1 the CSV and the list hide the same cells; another year, term or filter never opens one',async ({ request }) => {
     const region = newRegion();
-    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (published)
+    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (secondary suppression)
     const who = account('region',region);
     await drained();
     const base = '/oversight/region/' + region + '?year=' + YEAR + '&term=' + term();
     const list = (await call(request,who,'GET',base)).body.schools;
     expect(list.find(row => row.id === low.school)).toMatchObject({ pupils:10,under_minimum:null });
-    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:10,under_minimum:10 });
+    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:10,under_minimum:null });
     const csv = await (await request.get(origin + '/api/v1' + base + '&format=csv',{ headers:{ cookie:who.cookie,origin } })).text();
     const rows = csv.replace(/^﻿/u,'').split('\r\n').slice(1).map(line => line.split('","'));
-    expect(rows.map(row => row[6]).sort()).toEqual(['10','скривено']);
+    expect(rows.map(row => row[6])).toEqual(['скривено','скривено']);
     for (const filter of ['&level=primary','&city=' + encodeURIComponent(list[0].city ?? 'x')]) {
       for (const row of (await call(request,who,'GET',base + filter)).body.schools) {
-        if (row.id === low.school) expect(row.under_minimum).toBeNull();
+        if ([low.school,all.school].includes(row.id)) expect(row.under_minimum).toBeNull();
       }
     }
     expect(JSON.stringify(list)).not.toMatch(/total|sum/u);

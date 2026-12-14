@@ -83,7 +83,7 @@ compose_bin=$(docker info --format '{{range .ClientInfo.Plugins}}{{if eq .Name "
 docker run --rm --init --network host --ipc host \
   --user "$(id -u):$(id -g)" --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -e DNEVNIK3_APP_IMAGE -e DNEVNIK3_DB_IMAGE -e PUBLIC_ORIGIN -e PARENT_ORIGIN -e COMPOSE_PROJECT_NAME -e COMPOSE_FILE -e WEB_PORT -e DEMO_TEST_PUSH \
-  -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_JISP_KEY_PATH -e D3_EID_PUBLIC_KEY -e QA_EID -e QA_EID_KEY_PATH -e QA_BELGRADE_SEED -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
+  -e MAILPIT_PORT -e MAIL_LINK_KEY -e QA_JISP_KEY_PATH -e D3_EID_PUBLIC_KEY -e QA_EID -e QA_EID_KEY_PATH -e QA_PRIMARY_FAULT -e QA_BELGRADE_SEED -e QA_OUTPUT -e QA_SCREENSHOTS -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$docker_bin":/usr/local/bin/docker:ro \
   -v "$compose_bin":/usr/local/lib/docker/cli-plugins/docker-compose:ro \
   mcr.microsoft.com/playwright:v1.58.2-noble@sha256:6446946a1d9fd62d9ae501312a2d76a43ee688542b21622056a372959b65d63d \

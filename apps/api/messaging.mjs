@@ -15,9 +15,9 @@ export function messageRoutes(app,prefix,{ security,plane }) {
   const get = (path,schema,handler) => app.get(prefix+path,schema,(request,reply) => security.run(request,(client,_keys,source) => {
     if (parent) reply.header('x-data-source',source);
     return handler(client,request);
-  }));
+  },{ messageThread:parent && path==='/message-threads/:id' ? request.params.id : undefined }));
   const post = (path,schema,handler) => app.post(prefix+path,body(schema),req =>
-    security.run(req,client => handler(client,req.body),{ write:true }));
+    security.run(req,client => handler(client,req.body),{ write:true,messageThread:parent && path==='/messages' ? req.body.thread : undefined }));
 
   get('/students/:id/messages',params(['id']),async (client,req) => {
     const pupilTable=parent?'parent_students':'students';

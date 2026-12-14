@@ -30,13 +30,13 @@ export function security({ plane, redis, db }) {
     if (expected !== undefined && expected !== session) throw new Failure(401,'session_required');
     return [session, secret];
   }
-  async function rate(name, identifier, limit, seconds = 60) {
-    const key = 'rate:' + plane + ':' + name + ':' + hash(identifier).toString('hex');
+  async function rate(name, identifier, limit, seconds = 60, scope = plane, cost = 1) {
+    const key = 'rate:' + scope + ':' + name + ':' + hash(identifier).toString('hex');
     let count;
     try {
       count = await redis.eval(
-        'local n=redis.call("INCR",KEYS[1]); if n==1 then redis.call("EXPIRE",KEYS[1],ARGV[1]); end; return n',
-        { keys: [key], arguments: [String(seconds)] });
+        'local n=redis.call("INCRBY",KEYS[1],ARGV[2]); if n==tonumber(ARGV[2]) then redis.call("EXPIRE",KEYS[1],ARGV[1]); end; return n',
+        { keys: [key], arguments: [String(seconds),String(cost)] });
     } catch {
       throw new Failure(503, 'rate_service_unavailable');
     }
@@ -73,7 +73,26 @@ export function security({ plane, redis, db }) {
     const { rows: [state] } = await client.query('select app.standby_current($1) as current', [replayBudget]);
     if (!state.current) throw new Failure(503, 'standby_not_current');
   }
-  async function run(request, work, { write = false, credential = false, budget, isolated = false } = {}) {
+  const messageWatermark = (session,thread) => 'message-wal:' + session + ':' + thread;
+  async function awaitMessageReplay(session,thread) {
+    const key = messageWatermark(session,thread);
+    const lsn = await redis.get(key);
+    if (!lsn) return;
+    for (let attempt=0;attempt<5;attempt++) {
+      const { rows:[state] } = await db.standby.query({
+        text:'select pg_last_wal_replay_lsn() >= $1::pg_lsn as current',
+        values:[lsn],query_timeout:100,
+      });
+      if (state.current) {
+        await redis.eval('if redis.call("GET",KEYS[1])==ARGV[1] then redis.call("DEL",KEYS[1]) end',
+          { keys:[key],arguments:[lsn] });
+        return;
+      }
+      if (attempt<4) await new Promise(resolve=>setTimeout(resolve,25));
+    }
+    throw new Failure(503,'standby_not_current');
+  }
+  async function run(request, work, { write = false, credential = false, budget, isolated = false, messageThread } = {}) {
     const keys = authenticate(request);
     await sessionRate(keys);
     const primary = isolated ? db.importRequests : credential ? db.auth : db.main;
@@ -94,6 +113,7 @@ export function security({ plane, redis, db }) {
       await identityRate(current.identity);
       let reading = false;
       try {
+        if (messageThread) await awaitMessageReplay(keys[0],messageThread);
         return await transaction(replica, async client => {
           if (credential) await standby(db.standby);
           else await standby(client);
@@ -114,7 +134,7 @@ export function security({ plane, redis, db }) {
         return work(client,keys,'primary');
       },true);
     }
-    return transaction(primary, async client => {
+    const result = await transaction(primary, async client => {
       if (budget) {
         await client.query("select set_config('statement_timeout',$1,true),set_config('transaction_timeout',$1,true)",[String(budget)]);
       }
@@ -126,6 +146,16 @@ export function security({ plane, redis, db }) {
       }
       return work(client, keys, 'primary');
     }, !write);
+    if (plane==='parent' && write && messageThread) {
+      // Read the WAL insert pointer after commit. This is a conservative
+      // lower bound for the replay position needed by the next thread read.
+      const { rows:[{wal}] } = await primary.query('select pg_current_wal_insert_lsn()::text as wal');
+      const lsn = wal.split('/').map(part=>part.padStart(8,'0')).join('/');
+      await redis.eval(
+        'local previous=redis.call("GET",KEYS[1]); if not previous or previous<ARGV[1] then redis.call("SET",KEYS[1],ARGV[1],"EX",ARGV[2]); end',
+        { keys:[messageWatermark(keys[0],messageThread)],arguments:[lsn,'86400'] });
+    }
+    return result;
   }
   function setCookie(reply, session, secret, seconds) {
     const value = seconds ? session + '.' + secret : '';

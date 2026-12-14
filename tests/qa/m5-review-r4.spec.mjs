@@ -82,7 +82,7 @@ function feasible(rows,tile,hidden = [1,2,3,4]) {
 }
 
 test.describe('Disclosure rule, round 4',() => {
-  test.fail('R4-D1 a hidden 1–4 cell in a regional row is not pinned by the rounding edges of the rows and the tile [BUG-105]',async ({ request },info) => {
+  test('R4-D1 a hidden 1–4 cell in a regional row is not pinned by the rounding edges of the rows and the tile [BUG-105]',async ({ request },info) => {
     // Two schools of 12 with 8 pupils under the minimum each (both read 10), one school of 20 with one pupil
     // under the minimum (hidden). The tile is 17, which reads 15: 15 + 2 − (10 − 2) − (10 − 2) = 1.
     const year = ownYear(offset());
@@ -95,7 +95,13 @@ test.describe('Disclosure rule, round 4',() => {
     info.annotations.push({ type:'published',description:JSON.stringify({ rows:shown,hidden:row(c).under_minimum,pupils:row(c).pupils,tile:body.total.under_minimum }) });
     expect(row(c).under_minimum,'the school of 20 with one pupil under the minimum is hidden').toBeNull();
     expect(row(c).pupils,'its pupil count is published, so the reader knows the cell is 1–4, not a small-group complement').toBe(20);
-    const left = body.total.under_minimum === null ? [1,2,3,4] : feasible(shown,body.total.under_minimum);
+    // With a secondary suppression, allow every plausible nonzero value
+    // of that school (12 pupils are published as 10).
+    const visible = shown.filter(value => value !== null);
+    const partners = shown.includes(null) ? Array.from({length:8},(_,index) => index+5) : [0];
+    const left = body.total.under_minimum === null ? [1,2,3,4]
+      : [...new Set(partners.flatMap(partner => feasible(visible,body.total.under_minimum-partner)))];
+    if (body.total.under_minimum !== null) expect(shown.filter(value => value === null)).toHaveLength(1);
     info.annotations.push({ type:'feasible',description:JSON.stringify(left) });
     expect(left.length,'values of the hidden cell the reader cannot rule out: ' + JSON.stringify(left)).toBeGreaterThan(1);
   });

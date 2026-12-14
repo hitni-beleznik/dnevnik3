@@ -109,8 +109,7 @@ views, CSV and KPI tiles round published pupil, absence and pending exam
 counts independently to the nearest multiple of five. Lesson totals and
 KPI tiles use the same rounding. Regional school rows keep the exact lesson
 counts. Totals use the original counts. The displayed rows can therefore add up to a different
-number. Any rate uses the original numbers and is withheld below a denominator
-of ten.
+number. The views and CSV publish counts.
 
 A pupil cell of one through four is suppressed at any population. A cell with a
 complement of zero through four is also suppressed for a row of one through
@@ -121,9 +120,11 @@ selected script.
 
 When exactly one region's cell is suppressed, suppress the same cell in the
 smallest eligible region with at least five pupils. If there is no eligible
-region, suppress the national total. Regional absence and exam totals apply
-the same rule to the school rows, using a populated nonzero cell as the second
-suppression. Filters select rows after suppression. The tiles cover the whole
+region, suppress the national total. Regional pupil, absence and exam counts
+apply secondary suppression to school rows. For pupils under the minimum this
+applies when the only suppressed count is one through four. The partner is the
+smallest school with at least five pupils and a visible nonzero cell. If there
+is no partner, the regional total is suppressed. Filters select rows after suppression. The tiles cover the whole
 region. Directors and class teachers retain their exact school-level views.
 
 The organizer accepted a residual disclosure at rounding boundaries. A true
@@ -139,3 +140,21 @@ checks the median and maximum of seven warm samples. The maximum may be at
 most twice the budget. Set `D3_BELGRADE_SEED=1` to run the full Belgrade fixture.
 Its default scale records every fourth teaching day. Set `D3_BELGRADE_SCALE=4`
 to generate a full term.
+
+PostgreSQL uses the same 512 MiB limit in production, the public demo and QA.
+JIT is disabled for these transactional workloads. The F05 profile with JIT
+enabled showed the authorization query in `app.readable_pupils()` compiling
+46 functions per execution while returning only two rows. Compilation took
+193–319 ms in the sampled plans. The nearby sorts used 25 KiB each with
+`work_mem=4MB` and the profile logged no temporary files. PostgreSQL's cgroup
+peaked at 512 MiB during the baseline investigation. Disabling JIT reduced
+the early F05 peak, but the first full desktop QA still lost a PostgreSQL
+backend later in the run. On the mobile shard an idle staff backend retained
+42.4 MiB across its PostgreSQL memory contexts after about 40 minutes, with
+51.6 MiB of proportionally attributed anonymous memory. Transaction pool
+resets did not release this memory.
+
+The pooler allows up to 24 server connections per database and six per user
+pool. It retires connections after two minutes or 45 idle seconds, between
+transactions. This bounds the lifetime of the accumulated relation and query
+caches without increasing the PostgreSQL memory limit.

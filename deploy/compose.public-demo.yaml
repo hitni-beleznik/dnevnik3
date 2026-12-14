@@ -2,11 +2,32 @@ x-api-demo: &api-demo
   D3_DEMO_WEB_IP: ${D3_DEMO_NETWORK_PREFIX}.30
 
 services:
+  valkey:
+    cpus: 0.05
+    mem_limit: 96m
+  watchdog:
+    cpus: 0.05
+    mem_limit: 128m
+  renderer:
+    cpus: 0.32
+  pgbouncer:
+    cpus: 0.05
+    mem_limit: 48m
+  pg-standby:
+    cpus: 0.2
+  pg-primary:
+    cpus: 0.55
   api-staff:
+    cpus: 0.25
+    mem_limit: 384m
     environment: *api-demo
   api-parent:
+    cpus: 0.18
+    mem_limit: 256m
     environment: *api-demo
   web:
+    cpus: 0.12
+    mem_limit: 192m
     networks: !override
       front:
         ipv4_address: ${D3_DEMO_NETWORK_PREFIX}.30
@@ -14,8 +35,12 @@ services:
     environment:
       D3_DEMO_PROXY_IP: ${D3_DEMO_PROXY_IP:-}
   worker:
+    cpus: 0.18
+    mem_limit: 256m
     networks: !override [data, front, render]
   mailpit:
+    cpus: 0.05
+    mem_limit: 96m
     networks: !override [front]
     ports: !reset []
     environment:

@@ -4,6 +4,9 @@ import { generateKeyPairSync,randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir } from 'node:fs/promises';
+import { v7 } from 'uuid';
+import { signatureMessage } from '../../packages/sync/signature.mjs';
+import { sign } from 'node:crypto';
 import { resolve } from 'node:path';
 
 const run = promisify(execFile);
@@ -12,8 +15,8 @@ const enabled = process.env.QA_PUBLIC_DEMO === '1';
 const staff = process.env.PUBLIC_ORIGIN;
 const parent = process.env.PARENT_ORIGIN;
 const id = n => '60000000-0000-4000-8000-' + String(n).padStart(12,'0');
-const publicKey = generateKeyPairSync('ec',{namedCurve:'prime256v1'}).publicKey
-  .export({type:'spki',format:'der'}).toString('base64url');
+const demoKeys = generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+const publicKey = demoKeys.publicKey.export({type:'spki',format:'der'}).toString('base64url');
 
 function signIn(request,origin,role,extra={},source) {
   return request.post(origin + (origin===parent?'/papi':'/api') + '/v1/auth/demo',{
@@ -118,21 +121,24 @@ if (enabled) test.describe('public demo',()=>{
     for (const path of ['/documents/issue/class','/register/enrol','/register/leave','/register/transfer','/register/transfer/decision']) {
       expect((await request.post(staff+'/api/v1/school-office'+path,{headers,data:{}})).status()).toBe(403);
     }
-    for (let n=2;n<=30;n++) expect((await signIn(request,staff,'secretary',{},source.replace(/1$/,n.toString(16)))).status()).toBe(200);
-    expect((await signIn(request,staff,'secretary',{},source.replace(/1$/,'ffff'))).status()).toBe(429);
+    for (let n=2;n<=3;n++) expect((await signIn(request,staff,'secretary',{},source.replace(/1$/,n.toString(16)))).status()).toBe(200);
+    expect((await signIn(request,parent,'parent',{},source.replace(/1$/,'ffff'))).status()).toBe(429);
+    for (let n=0;n<120;n++) expect((await request.get(staff+'/api/v1/home',{headers})).status()).toBe(200);
+    expect((await request.get(staff+'/api/v1/home',{headers:{...headers,'x-forwarded-for':source.replace(/1$/,'f')}})).status()).toBe(429);
+    expect((await request.get(staff+'/api/v1/home',{headers:{...headers,'x-forwarded-for':'192.0.2.240'}})).status()).toBe(200);
   });
 
-  test('document queue has per-session and global limits [BUG-100]',async ({request},info)=>{
+  test('document queue has per-session, per-address and global limits [BUG-100, TC-70]',async ({request},info)=>{
     test.skip(info.project.name!=='desktop'||!demoEnv);
     test.setTimeout(120000);
     const stack = args => run('deploy/demo-stack.sh',[demoEnv,...args]);
     const source='192.0.2.220';
     await stack(['stop','worker']);
     try {
-      const session = async () => {
-        const response=await signIn(request,staff,'secretary',{},source);
+      const session = async (address=source) => {
+        const response=await signIn(request,staff,'secretary',{},address);
         expect(response.status()).toBe(200);
-        return {origin:staff,cookie:response.headers()['set-cookie'].split(';')[0],'x-forwarded-for':source};
+        return {origin:staff,cookie:response.headers()['set-cookie'].split(';')[0],'x-forwarded-for':address};
       };
       const issue = (headers,documentId=randomUUID()) => request.post(staff+'/api/v1/school-office/documents/issue',{
         headers,data:{id:documentId,school:id(2),year:id(3),student:id(176),form:'attestation',script:'cyrl'},
@@ -145,15 +151,40 @@ if (enabled) test.describe('public demo',()=>{
       const full=await issue(first);
       expect(full.status()).toBe(429);
       expect(await full.json()).toEqual({error:'demo_document_queue_full'});
-      for (let n=0;n<9;n++) {
-        const headers=await session();
+      const second=await session();
+      for (let doc=0;doc<5;doc++) expect((await issue(second)).status()).toBe(200);
+      const addressFull=await issue(await session());
+      expect(addressFull.status()).toBe(429);
+      expect(await addressFull.json()).toEqual({error:'demo_document_queue_full'});
+      for (let n=0;n<8;n++) {
+        const headers=await session('192.0.2.'+(221+n));
         for (let doc=0;doc<5;doc++) expect((await issue(headers)).status()).toBe(200);
       }
-      const global=await issue(await session());
+      const global=await issue(await session('192.0.2.230'));
       expect(global.status()).toBe(429);
       expect(await global.json()).toEqual({error:'demo_document_queue_full'});
     } finally {
       await stack(['start','worker']);
+    }
+  });
+
+  test('a signed council close is denied on the direct route and in sync [BUG-109]',async ({request},info)=>{
+    const source=info.project.name==='mobile'?'192.0.2.243':'192.0.2.244';
+    const signed=await signIn(request,staff,'class_teacher',{},source);
+    expect(signed.status()).toBe(200);
+    const {device}=await signed.json();
+    const headers={origin:staff,cookie:signed.headers()['set-cookie'].split(';')[0],'x-forwarded-for':source};
+    const council=randomUUID();
+    const op={id:v7(),device,school:id(2),year:id(3),seq:1,time:Math.floor(Date.now()/1000),
+      payload:{type:'council_close',council,minutes:'Пробни записник',finals:[],behaviour:[]}};
+    op.signature=sign('sha256',Buffer.from(signatureMessage(op)),
+      {key:demoKeys.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+    for (const [path,data] of [
+      ['/councils/'+council+'/close',op],['/sync/push',{operations:[op]}],
+    ]) {
+      const result=await request.post(staff+'/api/v1'+path,{headers,data});
+      expect(result.status()).toBe(403);
+      expect(await result.json()).toEqual({error:'demo_restricted'});
     }
   });
 

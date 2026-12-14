@@ -64,7 +64,13 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   app.addHook('onRequest',async request => {
     const route = request.routeOptions.url ?? request.url.split('?')[0];
     if (!route.startsWith(prefix + '/')) return;
-    if (mutations.has(request.method)) await security.rate('public-demo-write',demoRateAddress(request.ip),120);
+    const address = demoRateAddress(request.ip);
+    if (mutations.has(request.method)) {
+      await security.rate('public-demo-write',address,120,60,'demo');
+      await security.rate('public-demo-write','all',600,60,'demo');
+    } else {
+      await security.rate('public-demo-read',address,120,60,'demo');
+    }
     if (!demoAllowed.has(request.method+' '+route.slice(prefix.length))) throw new Failure(403,'demo_restricted');
   });
 
@@ -78,6 +84,9 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   app.addHook('preHandler',async request => {
     const route = request.routeOptions.url;
     if (!route?.startsWith(prefix+'/') || !mutations.has(request.method)) return;
+    if (route === prefix + '/sync/push' && request.body.operations.length > 1) {
+      await security.rate('public-demo-write','all',600,60,'demo',request.body.operations.length-1);
+    }
     for (const field of freeText[route.slice(prefix.length)] ?? []) {
       if (typeof request.body?.[field] === 'string' && request.body[field].trim()) {
         request.body[field]=demoText(request.headers['x-dnevnik3-script']);
@@ -93,12 +102,15 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
     const session = randomUUID();
     const secret = 'demo-' + randomToken();
     const expiresAt = new Date(Date.now() + duration * 1000);
+    const source = hash(demoRateAddress(request.ip));
     const user = await transaction(db.auth,async client => {
+      const {rows:[limit]} = await client.query('select app.public_demo_session_available($1) as available',[source]);
+      if (!limit.available) throw new Failure(429,'rate_limited');
       // This resolver is installed exclusively by the synthetic public seed.
       const {rows:[account]} = await client.query('select app.public_demo_account($1,$2) as id',[plane,input.role]);
       if (!account.id) throw new Failure(400,'invalid_input');
       await client.query('select app.open_device_session($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-        [account.id,input.device,key,'DEMO',session,hash(secret),plane,expiresAt,hash(request.ip)]);
+        [account.id,input.device,key,'DEMO',session,hash(secret),plane,expiresAt,source]);
       return account.id;
     });
     try {

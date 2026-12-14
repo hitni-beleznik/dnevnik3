@@ -1,8 +1,9 @@
+import { demoRateAddress } from './public-demo.mjs';
 import { demoBuild as demo } from '../../packages/domain/build-mode.mjs';
 import { z } from 'zod';
 import { date,uuid } from '../../packages/domain/write.mjs';
 import { body,query } from './routes.mjs';
-import { Failure } from './request.mjs';
+import { Failure,hash } from './request.mjs';
 import { schoolScope } from './m3-school.mjs';
 
 const place = { school:uuid,year:uuid };
@@ -50,7 +51,7 @@ export function registerOfficeRoutes(app,prefix,{security}) {
   function command(path,roles,shape,handler) {
     app.post(base+path,body(z.strictObject({...place,...shape})),req=>security.run(req,async client=>{
       await schoolScope(client,req.body,roles);
-      return handler(client,[req.body.school,req.body.year],req.body);
+      return handler(client,[req.body.school,req.body.year],req.body,req);
     },{write:true}));
   }
 
@@ -135,10 +136,10 @@ export function registerOfficeRoutes(app,prefix,{security}) {
     return { ...row,demo };
   });
   command('/documents/issue',['secretary'],{...document,id:uuid,script:z.enum(['cyrl','latn']),duplicate:uuid.optional()},
-    (client,args,input)=>{
+    (client,args,input,req)=>{
       const values=[...args,input.student,input.form,input.term,input.id,input.script];
       if (process.env.D3_PUBLIC_DEMO==='1') return first(client,
-        'select app.issue_public_demo_document($1,$2,$3,$4,$5,$6,$7,$8) as id',[...values,input.duplicate??null]);
+        'select app.issue_public_demo_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as id',[...values,input.duplicate??null,hash(demoRateAddress(req.ip))]);
       return first(client,'select app.issue_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as id',
         [...values,demo,input.duplicate??null]);
     });

@@ -243,18 +243,18 @@ test.describe('CSV and screen, round 3',() => {
     const region = newRegion();
     const year = ownYear(offset());
     absences(schoolInYear(region,year,3,13),year,6,1);     // 13 pupils (→ 15), 3 under the minimum (hidden)
-    schoolInYear(region,year,6,17);                        // 17 pupils (→ 15), 6 under the minimum (→ 5)
+    schoolInYear(region,year,6,17);                        // 17 pupils (→ 15), 6 under the minimum (secondary suppression)
     const empty = seedTeacher({ pupils:[] });
     sql('update schools set region_id=$2 where id=$1',[empty.school,region]);
     await drained();
     const who = account('region',region);
     const base = '/oversight/region/' + region + '?year=' + year + '&term=1';
     const body = (await call(request,who,'GET',base)).body;
-    expect(body.schools.map(row => [row.pupils,row.under_minimum]).sort()).toEqual([[0,0],[15,5],[15,null]].sort());
+    expect(body.schools.map(row => [row.pupils,row.under_minimum]).sort()).toEqual([[0,0],[15,null],[15,null]].sort());
     expect(body.total).toMatchObject({ pupils:30,under_minimum:10 });
     const csv = await (await request.get(origin + '/api/v1' + base + '&format=csv',{ headers:{ cookie:who.cookie,origin } })).text();
     const rows = csv.replace(/^﻿/u,'').split('\r\n').slice(1).map(line => line.split('","'));
-    expect(rows.map(row => row[3] + '/' + row[6]).sort()).toEqual(['15/5','15/скривено','—/—'].sort());
+    expect(rows.map(row => row[3] + '/' + row[6]).sort()).toEqual(['15/скривено','15/скривено','—/—'].sort());
     expect(csv).toContain('заокружени на 5');
   });
 });
