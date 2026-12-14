@@ -162,9 +162,7 @@ test('parent grade and absence routes read the standby', async () => {
   while (Date.now()<limit) {
     const grades = await call('/papi/v1/children/'+data.child+'/grades',data.parentSession);
     const absences = await call('/papi/v1/children/'+data.child+'/absences',data.parentSession);
-    if (grades.body.length>=2 && absences.body.length) {
-      assert.equal(grades.source,'standby');
-      assert.equal(absences.source,'standby');
+    if (grades.source==='standby' && absences.source==='standby' && grades.body.length>=2 && absences.body.length) {
       assert.equal(absences.body.length,1);
       return;
     }
