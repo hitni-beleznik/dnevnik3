@@ -85,7 +85,8 @@ test.describe('F14 director dashboard',() => {
     await staffSignIn(page,setupLink(data.director));
     await openOffice(page,'Преглед рада школе');
     const tile = name => page.getByRole('button',{ name:new RegExp(name) });
-    const mondays = [monday,shiftDate(monday,7)].filter(day => day >= shiftDate(today(),-14) && day < today()).length;
+    // The tile covers the fourteen days before today. On a Monday that is two Mondays (today-14 and today-7).
+    const mondays = Array.from({ length:14 },(_,index) => shiftDate(today(),-(index+1))).filter(day => weekdayOf(day) === 1).length;
     await expect(tile('Неуписани часови')).toContainText(String(mondays));
     await expect(tile('Ученици са недовољно оцена')).toContainText(String(data.students.length));
     await expect(tile('Неоправдани изостанци')).toContainText('1');
