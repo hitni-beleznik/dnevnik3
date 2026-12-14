@@ -22,13 +22,21 @@ function newRegion(label = 'Р3 ШУ') {
 }
 const drained = () => expect.poll(() => one('select count(*)::int as n from app.oversight_dirty').n,{ timeout:90000 }).toBe(0);
 function ownYear(daysBack) {
-  const year = randomUUID();
-  sqlMany([
-    ['insert into school_years(id,label,starts_on,term2_starts_on,ends_on) values($1,$2,current_date-$3::int,current_date-$3::int+100,current_date-$3::int+200)',
-      [year,'Р3 ' + year.slice(0,8),daysBack]],
-    ['select app.create_year_partitions($1)',[year]],
-  ]);
-  return year;
+  // School years may not overlap, and other specs pick their ranges at random too: try another range on a clash.
+  for (let attempt = 0; ; attempt++) {
+    const year = randomUUID();
+    try {
+      sqlMany([
+        ['insert into school_years(id,label,starts_on,term2_starts_on,ends_on) values($1,$2,current_date-$3::int,current_date-$3::int+100,current_date-$3::int+200)',
+          [year,'Р3 ' + year.slice(0,8),daysBack]],
+        ['select app.create_year_partitions($1)',[year]],
+      ]);
+      return year;
+    } catch (error) {
+      if (attempt === 5 || !String(error.message).includes('school_years_daterange_excl')) throw error;
+      daysBack = offset();
+    }
+  }
 }
 /** A school of `count` pupils in `region` whose class belongs to `year`; the first `under` pupils have no marks. */
 function schoolInYear(region,year,under,count = 12) {
