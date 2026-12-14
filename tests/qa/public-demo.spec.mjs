@@ -188,6 +188,55 @@ if (enabled) test.describe('public demo',()=>{
     }
   });
 
+  test('unsigned traffic and one address cannot exhaust the demo write budget [BUG-112]',async ({ request })=>{
+    const attacker='192.0.2.201', visitor='192.0.2.202';
+    const sql = async command=>(await run('deploy/demo-stack.sh',[demoEnv,'exec','-T','pg-primary',
+      'psql','-XAt','-v','ON_ERROR_STOP=1','-U','postgres','-c',command])).stdout.trim();
+    const budget=()=>sql("select coalesce(sum(used),0) from app.demo_write_budget where source=''::bytea");
+    const day=await sql('select current_date::text');
+    const operations=(device,first,size)=>Array.from({ length:size },(_,index)=>{
+      const op={id:v7(),school:id(2),year:id(3),device,seq:first+index,time:Math.floor(Date.now()/1000),
+        payload:{type:'homework',assignment:id(31),date:day,note:'Пробни задатак'}};
+      op.signature=sign('sha256',Buffer.from(signatureMessage(op)),
+        {key:demoKeys.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');
+      return op;
+    });
+    const push=(source,cookie,batch)=>request.post(staff+'/api/v1/sync/push',{
+      headers:{origin:staff,cookie,'x-forwarded-for':source},data:{operations:batch},
+    });
+    await sql('delete from app.demo_write_budget');
+    const unsigned=operations(randomUUID(),1,25);
+    const before=await budget();
+    for (let attempt=0;attempt<30;attempt++) {
+      expect((await push(attacker,'unrelated=1',unsigned)).status()).toBe(401);
+    }
+    expect(await budget()).toBe(before);
+
+    // Preload the attacker's own counter so the boundary is deterministic
+    // even if a wall-clock minute rolls over during the unsigned requests.
+    await sql(`insert into app.demo_write_budget
+      select date_trunc('minute',clock_timestamp())+n*interval '1 minute',
+        sha256(convert_to('${attacker}','UTF8')),60 from generate_series(0,1) n
+      on conflict (minute,source) do update set used=60`);
+    const login = async source=>{
+      const response=await signIn(request,staff,'teacher',{},source);
+      expect(response.status()).toBe(200);
+      return {device:(await response.json()).device,cookie:response.headers()['set-cookie'].split(';')[0]};
+    };
+    const a=await login(attacker);
+    const b=await login(visitor);
+    expect(await budget()).toBe(before);
+    expect((await push(attacker,a.cookie,operations(a.device,1,1))).status()).toBe(429);
+    const batch=operations(b.device,1,1);
+    const accepted=await push(visitor,b.cookie,batch);
+    expect(accepted.status()).toBe(200);
+    expect((await accepted.json()).results[0].status).toBe('applied');
+    const after=await budget();
+    expect(Number(after)).toBe(Number(before)+1);
+    expect((await push(visitor,b.cookie,batch)).status()).toBe(200);
+    expect(await budget()).toBe(after);
+  });
+
   test('picker and session banner support keyboard, both scripts and narrow viewports',async ({page},info)=>{
     const dir = resolve(process.env.QA_OUTPUT??'test-results/qa','public-demo-screenshots');
     await mkdir(dir,{recursive:true});

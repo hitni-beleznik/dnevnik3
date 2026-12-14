@@ -1,3 +1,4 @@
+import { chargeDemoWrites } from './demo-quota.mjs';
 import { demoOperationAllowed,requireDemoOperationDecisions } from './demo-policy.mjs';
 import { demoSyncPayload } from '../../packages/domain/demo-text.mjs';
 import { body,params } from './routes.mjs';
@@ -97,7 +98,7 @@ async function apply(client, op, operation) {
       assignment.actor,operation.value,operation.kind,operation.date,operation.note,operation.corrects]);
 }
 
-async function ingest(client, op, keys, demoScript) {
+async function ingest(client, op, keys, demoScript, countApplied) {
   const params = [op.school,op.year,op.id,op.device,op.seq,new Date(op.time*1000),JSON.stringify(op.payload)];
   const der = rawToDer(Buffer.from(op.signature,'base64url'));
   const validated = payload.safeParse(op.payload);
@@ -184,6 +185,7 @@ async function ingest(client, op, keys, demoScript) {
   }
   await client.query('RELEASE SAVEPOINT apply_operation');
   await client.query('select app.finish_sync_operation($1,$2,$3,$4,$5)', [op.year,op.id,status,reason,skippedAbsences]);
+  if (status==='applied') countApplied();
   return { id: op.id,status,reason,skippedAbsences };
 }
 
@@ -206,13 +208,15 @@ export function syncRoutes(app, prefix, { security, db }) {
             rateChecked = true;
           }
           const results = [];
+          let applied = 0;
           for (const op of envelopes) {
             if (op.device !== envelopes[0].device) throw new Failure(400,'mixed_devices');
             if (expected && op.payload.type !== expected) throw new Failure(400,'wrong_operation_type');
             results.push(await ingest(client, op, keys, publicDemo
-              ? request.headers['x-dnevnik3-script'] ?? 'cyrl' : null));
+              ? request.headers['x-dnevnik3-script'] ?? 'cyrl' : null, () => applied++));
           }
           await client.query('select app.complete_device_sync($1,$2,$3)', [envelopes[0].device,...keys]);
+          if (publicDemo) await chargeDemoWrites(client,request,applied);
           return { results };
         });
       } catch (error) {

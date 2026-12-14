@@ -69,6 +69,7 @@ app.setErrorHandler((error,request,reply) => {
     console.warn(JSON.stringify({ event:'authentication_failed',plane }));
     return reply.code(401).send({ error:'session_or_invite_invalid' });
   }
+  if (error.code === 'P0001' && error.message === 'demo_write_limit') return reply.code(429).send({error:'rate_limited'});
   if (error.code === '42501') return reply.code(403).send({ error:'permission_denied' });
   if (error.code==='55P03' && error.message==='bulk_export_busy') {
     return reply.header('retry-after','1').code(503).send({ error:'bulk_export_busy' });

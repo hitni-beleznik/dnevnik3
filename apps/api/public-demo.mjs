@@ -1,4 +1,4 @@
-import { isIP } from 'node:net';
+import { demoRateAddress } from './demo-quota.mjs';
 import { demoAllowed } from './demo-policy.mjs';
 import { demoText } from '../../packages/domain/demo-text.mjs';
 import { randomUUID } from 'node:crypto';
@@ -37,23 +37,6 @@ function checkWrite(value,depth=0) {
   }
 }
 
-export function demoRateAddress(address) {
-  if (isIP(address)!==6) return address;
-  const [host]=address.split('%');
-  const [left,right]=host.split('::');
-  const parse=part=>(part || '').split(':').filter(Boolean).flatMap(word=>{
-    if (isIP(word)!==4) return [parseInt(word,16)];
-    const [a,b,c,d]=word.split('.').map(Number);
-    return [a*256+b,c*256+d];
-  });
-  const start=parse(left),end=parse(right);
-  const words=right===undefined?start:[...start,...Array(8-start.length-end.length).fill(0),...end];
-  if (words.slice(0,5).every(word=>word===0)&&words[5]===65535) {
-    return [words[6]>>8,words[6]&255,words[7]>>8,words[7]&255].join('.');
-  }
-  return words.slice(0,4).join(':')+'/64';
-}
-
 export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   const role = plane === 'staff'
     ? z.enum(['teacher','class_teacher','director','secretary','region','ministry'])
@@ -66,8 +49,7 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
     if (!route.startsWith(prefix + '/')) return;
     const address = demoRateAddress(request.ip);
     if (mutations.has(request.method)) {
-      await security.rate('public-demo-write',address,120,60,'demo');
-      await security.rate('public-demo-write','all',600,60,'demo');
+      if (route!==login) await security.rate('public-demo-request',address,120,60,'demo');
     } else {
       await security.rate('public-demo-read',address,120,60,'demo');
     }
@@ -84,9 +66,6 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   app.addHook('preHandler',async request => {
     const route = request.routeOptions.url;
     if (!route?.startsWith(prefix+'/') || !mutations.has(request.method)) return;
-    if (route === prefix + '/sync/push' && request.body.operations.length > 1) {
-      await security.rate('public-demo-write','all',600,60,'demo',request.body.operations.length-1);
-    }
     for (const field of freeText[route.slice(prefix.length)] ?? []) {
       if (typeof request.body?.[field] === 'string' && request.body[field].trim()) {
         request.body[field]=demoText(request.headers['x-dnevnik3-script']);
@@ -95,7 +74,7 @@ export function publicDemoRoutes(app,prefix,{plane,db,security}) {
   });
 
   app.post(login,body(z.strictObject({role,device:uuid,publicKey:z.base64url().max(200)})),async (request,reply) => {
-    await security.rate('public-demo-login',demoRateAddress(request.ip),30);
+    await security.rate('public-demo-login',demoRateAddress(request.ip),10,60,'demo');
     const input = request.body;
     const key = Buffer.from(input.publicKey,'base64url');
     deviceKey(key);

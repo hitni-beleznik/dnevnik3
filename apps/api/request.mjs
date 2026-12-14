@@ -1,3 +1,4 @@
+import { chargeDemoWrites } from './demo-quota.mjs';
 import { sessionCookie } from '../../packages/domain/headers.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -144,7 +145,12 @@ export function security({ plane, redis, db }) {
         const { rows: [permission] } = await client.query('select app.is_staff_anywhere() as allowed');
         if (!permission.allowed && !(await client.query("select app.has_regional_office() or app.has_role(null,'ministry') as allowed")).rows[0].allowed) throw new Failure(403, 'staff_required');
       }
-      return work(client, keys, 'primary');
+      const response = await work(client, keys, 'primary');
+      // Keep session termination available even when the write budget is full.
+      if (demo && write && request.method!=='GET' && !request.routeOptions.url.endsWith('/me/sessions')) {
+        await chargeDemoWrites(client,request,1);
+      }
+      return response;
     }, !write);
     if (plane==='parent' && write && messageThread) {
       // Read the WAL insert pointer after commit. This is a conservative
