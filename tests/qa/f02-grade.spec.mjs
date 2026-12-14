@@ -170,7 +170,7 @@ test.describe('F02 grade',() => {
     await addGrade(page,{ value:4 });
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
     expect((await outbox(page)).map(op => op.status)).toEqual(['pending']);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
     await expectOutbox(page,['applied']);
     expect(gradesFor(data.students[0].id)).toHaveLength(1);

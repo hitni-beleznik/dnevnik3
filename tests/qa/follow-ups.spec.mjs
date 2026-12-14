@@ -17,7 +17,7 @@ test('TC-01 parent sign-in waits for its session to reach the standby',async ({ 
   });
   standby('select pg_wal_replay_pause()');
   try {
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect.poll(() => one('select count(*)::int as total from sessions where user_id=$1',[guardian.parent]).total)
       .toBe(1);
     expect(answered).toBe(false);

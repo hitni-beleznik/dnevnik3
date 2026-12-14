@@ -27,9 +27,12 @@ test.describe('F07 parent reads',() => {
     await scan(page,'S01 invite');
     await shot(page,'f07-h1-invite');
     const grades = page.waitForResponse(response => response.url().includes('/children/' + data.child + '/grades') && response.status() === 200);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:CHILD })).toBeVisible();
-    expect((await (await grades).allHeaders())['x-data-source']).toBe('standby');
+    const response=await grades;
+    expect(['primary','standby']).toContain(response.headers()['x-data-source']);
+    await expect.poll(()=>page.evaluate(async url=>
+      (await fetch(url,{cache:'no-store'})).headers.get('x-data-source'),response.url())).toBe('standby');
     expect(new URL(page.url()).hash,'the invite token leaves the address bar').toBe('');
     await expect(chip(page,5)).toHaveCount(1);
     await expect(page.getByText('Нерешено',{ exact:true })).toHaveCount(1);
@@ -56,7 +59,7 @@ test.describe('F07 parent reads',() => {
     await page.getByRole('button',{ name:'Одјави се' }).click();
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
     await expect(page.getByText('За родитеље')).toBeVisible();
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:CHILD })).toBeVisible();
     await expect(chip(page,5)).toHaveCount(1);
   });
@@ -119,7 +122,7 @@ test.describe('F07 parent reads',() => {
   test('F07-E5 double click on sign-in opens one session',async ({ page,context }) => {
     const data = await family(context,page,{ signIn:false });
     await page.goto(parentOrigin + '/?plane=parent#invite=' + data.guardian.invite);
-    await page.getByRole('button',{ name:'Пријави ме' }).dblclick({ noWaitAfter:true }).catch(() => {});
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).dblclick({ noWaitAfter:true }).catch(() => {});
     await expect(page.getByRole('heading',{ name:CHILD })).toBeVisible();
     expect(one('select count(*)::int as total from sessions where user_id=$1',[data.guardian.parent]).total).toBe(1);
   });
@@ -346,7 +349,7 @@ test.describe('F07 parent reads',() => {
     await authenticator(context,page);
     await page.goto(parentOrigin + '/?plane=parent#invite=' + expired.invite);
     await expect(page.getByRole('heading',{ name:'Прихватите позив' })).toBeVisible();
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     await expect(page.getByRole('heading',{ name:CHILD })).toHaveCount(0);
     const valid = seedGuardian(data.students[1].id);

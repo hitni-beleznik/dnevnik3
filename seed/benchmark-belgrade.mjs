@@ -32,7 +32,7 @@ for (const [label,path,id,token] of [
       assert.equal(data.schools.length,282);
       assert(data.schools.reduce((sum,school)=>sum+school.logged,0)>500000);
     } else {
-      assert(data.total.pupils>=193822);
+      assert(data.total.pupils>=193820);
       assert(data.total.logged>500000);
     }
   }

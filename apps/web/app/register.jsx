@@ -3,7 +3,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { liveQuery } from 'dexie';
 import { Bell,BookOpen,Check,CloudOff,KeyRound,LogOut,RefreshCw,Shield,Smartphone } from 'lucide-react';
 import { translate } from '../../../packages/domain/serbian.mjs';
-import { fallbackLogin,api,bindStaffSession,currentPush,demoLogin,disablePush,finishEid,login,renewGrant,sharedWrite,startEid,subscribeToPush,sync } from './client.mjs';
+import { fallbackLogin,api,bindStaffSession,currentPush,demoLogin,disablePush,finishEid,login,renewGrant,sharedWrite,startEid,subscribeToPush,sync,unlinkEid } from './client.mjs';
 import { db,forgetAccount,operations,queue,save,saved } from './local.mjs';
 import { useNavigation } from './navigation.jsx';
 import { AbsenceList,Back,displayDate,GradeDialog,GradeTimeline,Lesson,name,OfflineNotice,Overview,RecordsTabs,Roster } from './components.jsx';
@@ -634,6 +634,7 @@ function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
   const [devices,setDevices] = useState([]);
   const [alerts,setAlerts] = useState([]);
   const [eidLink,setEidLink] = useState(null);
+  const [unlinking,setUnlinking] = useState(false);
   const [status,setStatus] = useState('');
   const push = usePush(plane,account.session,!account.shared);
   const refresh = useCallback(async () => {
@@ -690,9 +691,11 @@ function Security({ t,plane,account,onBack,logout,onClosed,eid }) {
     {eid&&!account.shared&&<section className="panel stack"><h2>{t('Електронски идентитет')}</h2>
       {eidLink?.linked_at ? <>
         <p>{t('еИД повезан')} · {displayTimestamp(eidLink.linked_at)}</p>
-        <button onClick={async ()=>{
-          try { setEidLink(await api('staff','/auth/eid/link',{method:'DELETE'}));setStatus('еИД је уклоњен.'); }
-          catch { setStatus('Промена није сачувана. Покушајте поново.'); }
+        <button disabled={unlinking} onClick={async ()=>{
+          setUnlinking(true);
+          try { setEidLink(await unlinkEid());setStatus('еИД је уклоњен.');await refresh(); }
+          catch { setStatus('Потврдите уклањање еИД приступним кључем.'); }
+          finally { setUnlinking(false); }
         }}>{t('Уклони еИД')}</button>
       </> : <button onClick={()=>startEid('link').catch(()=>setStatus('За повезивање еИД пријавите се приступним кључем.'))}>
         {t('Повежи еИД са налогом')}</button>}

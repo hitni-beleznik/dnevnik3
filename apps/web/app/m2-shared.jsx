@@ -89,17 +89,16 @@ export function QuietHours({ t,plane }) {
 
 export function Messages({ t,plane,student,onBack }) {
   const contacts = useResource(plane,'/students/'+student+'/messages');
-  const [selected,setSelected] = useState('');
-  const thread = contacts.data?.threads.find(item=>item.id===selected);
+  const [selected,setSelected] = useState(null);
+  const thread = contacts.data?.threads.find(item=>item.id===selected?.id) ?? selected;
   const conversation = useResource(plane,thread ? '/message-threads/'+thread.id : null);
   const [status,setStatus] = useState('');
   const [busy,setBusy] = useState(false);
   useEffect(() => {
     if (!selected) return;
-    // The family reads from the standby. Discover the thread there before polling its URL.
-    const interval = setInterval(thread ? conversation.reload : contacts.reload,thread ? 5000 : 500);
+    const interval = setInterval(conversation.reload,5000);
     return () => clearInterval(interval);
-  },[selected,Boolean(thread),conversation.reload,contacts.reload]);
+  },[selected,conversation.reload]);
   async function select(contact) {
     const thread = contacts.data.threads.find(item=>item.recipient===contact.recipient && item.school_id===contact.school_id);
     setStatus('');
@@ -108,7 +107,7 @@ export function Messages({ t,plane,student,onBack }) {
       const row = thread ?? await api(plane,'/message-threads',{ method:'POST',body:{
         student,school:contact.school_id,recipient:contact.recipient,
       } });
-      setSelected(row.id);
+      setSelected({...row,recipient:contact.recipient,school_id:contact.school_id});
       if (!thread) contacts.reload();
     } catch { setStatus('Разговор тренутно није доступан.'); }
     finally { setBusy(false); }
@@ -120,7 +119,7 @@ export function Messages({ t,plane,student,onBack }) {
     setBusy(true);
     try {
       if (!navigator.onLine) throw new Error('offline');
-      await api(plane,'/messages',{ method:'POST',body:{ thread:selected,text } });
+      await api(plane,'/messages',{ method:'POST',body:{ thread:selected.id,text } });
       form.reset();
       conversation.reload();
       setStatus('Порука је послата.');
@@ -143,7 +142,7 @@ export function Messages({ t,plane,student,onBack }) {
       <ul className="m2-list">{conversation.data?.map(item=><li key={item.id}>
         <strong>{t(item.own ? 'Ви' : 'Саговорник')}</strong> · {displayDate(item.created_at)}<p className="m2-text">{t(item.body)}</p>
       </li>)}</ul>
-      {thread?.closed_at ? <p>{t('Разговор је затворен.')}</p> : <form className="stack" key={selected} onSubmit={send}>
+      {thread?.closed_at ? <p>{t('Разговор је затворен.')}</p> : <form className="stack" key={selected.id} onSubmit={send}>
         <Note t={t} label="Порука" name="text" maxLength={10000} required/>
         <div className="actions"><button className="primary" disabled={busy}>{t('Пошаљи поруку')}</button></div>
       </form>}

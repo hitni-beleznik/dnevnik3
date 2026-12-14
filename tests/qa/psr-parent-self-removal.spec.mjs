@@ -71,7 +71,7 @@ test.describe('PSR parent self-removal',() => {
     expect(one('select count(*)::int as total from messages where sender_id=$1',[data.teacher]).total,'the teacher\'s reply stays').toBe(1);
     expect(await page.evaluate(async () => (await fetch('/papi/v1/children')).status)).toBe(401);
     expect(await storedAccount(page,'parent')).toBeUndefined();
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText(/Пријава није (успела|довршена)\./);
   });
 
@@ -274,7 +274,7 @@ test.describe('PSR parent self-removal',() => {
     await page.getByRole('button',{ name:'Уклони мој налог' }).click();
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
     await page.goto(parentOrigin + '/?plane=parent#invite=' + data.guardian.invite);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     const again = seedGuardian(data.child,{ email:data.guardian.email });
     await page.goto('about:blank');

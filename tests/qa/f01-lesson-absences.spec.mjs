@@ -211,7 +211,7 @@ test.describe('F01 lesson with absences',() => {
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
     await expect(page.getByRole('status')).toContainText('Пријава је истекла.');
     expect((await outbox(page)).map(op => op.status)).toEqual(['pending']);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
     await expectOutbox(page,['applied']);
     expect(lessonsFor(data.assignment)).toHaveLength(1);
@@ -416,7 +416,7 @@ test.describe('F01 lesson with absences',() => {
       { headers:{ origin,cookie:coordinator.cookie },data:{ user:data.teacher,recover:true } });
     expect(recovery.status()).toBe(200);
     await page.goto(origin + '/#setup=' + (await recovery.json()).setup);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible({ timeout:5000 });
   });
 
@@ -427,7 +427,7 @@ test.describe('F01 lesson with absences',() => {
     for (const link of [setupLink(data.teacher,{ expired:true }),setupLink(data.teacher,{ used:true })]) {
       await page.goto(origin + '/#setup=' + link);
       await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
-      await page.getByRole('button',{ name:'Пријави ме' }).click();
+      await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
       await expect(page.getByRole('status')).toContainText('Пријава није успела.');
       await expect(page.getByRole('heading',{ name:'Моја одељења' })).toHaveCount(0);
       await page.goto('about:blank');

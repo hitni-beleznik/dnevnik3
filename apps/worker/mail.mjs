@@ -46,7 +46,7 @@ export function mailTasks(db, deadLetter) {
         and (secret is null or available_at < now() and exists (
           select 1 from app.deliverable_mail_links where dedupe=o.dedupe
         ))
-        and not exists(select from jobs.mail_quota q where q.school_id=o.school_id
+        and not exists(select from jobs.mail_quota q where q.school_id is not distinct from o.school_id
           and jobs.mail_debt(q.count,q.started_at,$1,now())+1>$2)
         order by case o.kind when 'recovery' then 0 when 'incident' then 0
           when 'setup' then 1 when 'invite' then 1 else 2 end,

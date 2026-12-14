@@ -50,8 +50,8 @@ export function pushRoutes(app,prefix,{ security,redis }) {
 }
 
 export function parentRoutes(app, prefix, { security }) {
-  const read = (path, schema,handler) => app.get(prefix + path,schema, (request, reply) => security.run(request, async client => {
-    reply.header('x-data-source','standby');
+  const read = (path, schema,handler) => app.get(prefix + path,schema, (request, reply) => security.run(request, async (client,_keys,source) => {
+    reply.header('x-data-source',source);
     return handler(client,request);
   }));
   const write = (method,path,schema,handler) => app.route({ method, url: prefix + path, ...body(schema),

@@ -169,3 +169,9 @@ export async function fallbackLogin(fallback,code) {
   await api('staff','/devices',{method:'POST',session:account.session,body:{device:device.id,publicKey:device.publicKey}});
   return account;
 }
+
+export async function unlinkEid() {
+  const {attempt,options}=await api('staff','/auth/eid/unlink-options',{method:'POST',body:{}});
+  const response=await startAuthentication({optionsJSON:options});
+  return api('staff','/auth/eid/link',{method:'DELETE',body:{attempt,response}});
+}

@@ -76,29 +76,35 @@ export function security({ plane, redis, db }) {
   async function run(request, work, { write = false, credential = false, budget, isolated = false } = {}) {
     const keys = authenticate(request);
     await sessionRate(keys);
-    const useStandby = plane === 'parent' && !write;
-    const pool = isolated ? db.importRequests : credential ? (useStandby ? db.authStandby : db.auth) : (useStandby ? db.standby : db.main);
-    return transaction(pool, async client => {
+    const primary = isolated ? db.importRequests : credential ? db.auth : db.main;
+    const replica = credential ? db.authStandby : db.standby;
+    let useStandby = plane === 'parent' && !write;
+    if (useStandby) {
+      // A byte-lag budget cannot detect a small but security-sensitive write,
+      // such as revoking a guardian. Fence at the primary before authorizing
+      // on the replica. Both the permission check and data read use one source.
+      const { rows:[{ lsn }] } = await db.auth.query('select pg_current_wal_insert_lsn() as lsn');
+      try {
+        const { rows:[{ current }] } = await replica.query(
+          'select coalesce(pg_last_wal_replay_lsn()>=$1::pg_lsn,false) as current',[lsn]);
+        useStandby = current;
+      } catch {
+        useStandby = false;
+      }
+    }
+    return transaction(useStandby ? replica : primary, async client => {
       if (budget) {
         await client.query("select set_config('statement_timeout',$1,true),set_config('transaction_timeout',$1,true)",[String(budget)]);
       }
-      if (useStandby) await standby(client);
-      try {
-        if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
-        else await client.query('select app.begin_request($1,$2)', keys);
-      } catch (error) {
-        if (!useStandby || error.code !== '28000') throw error;
-        await transaction(db.auth, primary =>
-          primary.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]), true);
-        throw new Failure(503,'standby_not_current');
-      }
+      if (credential) await client.query('select app.begin_credential_request($1,$2,$3)', [...keys, plane]);
+      else await client.query('select app.begin_request($1,$2)', keys);
       const { rows:[identity] } = await client.query('select app.current_user() as user_id,app.request_device() as device_id');
       await identityRate(identity);
       if (plane === 'staff' && !credential) {
         const { rows: [permission] } = await client.query('select app.is_staff_anywhere() as allowed');
         if (!permission.allowed && !(await client.query("select app.has_regional_office() or app.has_role(null,'ministry') as allowed")).rows[0].allowed) throw new Failure(403, 'staff_required');
       }
-      return work(client, keys);
+      return work(client, keys, useStandby ? 'standby' : 'primary');
     }, !write);
   }
   function setCookie(reply, session, secret, seconds) {

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
 import { codebook } from '../../../packages/domain/codebook.mjs';
 import { api } from './client.mjs';
 import { DiffView } from './m3-audit.jsx';
@@ -15,11 +15,27 @@ const metrics={
 };
 const levels=[['primary','Основна'],['secondary','Средња'],['other','Друга']];
 const local=(path,filters)=>'/oversight'+path+'?'+new URLSearchParams(filters);
-const formatted=(value,hidden)=>value==null?hidden:new Intl.NumberFormat('sr-RS').format(value);
+const sensitive=new Set(['pupils','under_minimum','unjustified','pending_exams']);
+const formatted=(row,key,hidden)=>row[key]==null?hidden:row.structural_zero&&row[key]===0&&sensitive.has(key)
+  ? '—' : new Intl.NumberFormat('sr-RS').format(row[key]);
 
-function Tiles({t,values,hidden='< 5'}) {
+function Disclosure({t,updated}) {
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    const clock=setInterval(()=>setNow(Date.now()),30000);
+    return ()=>clearInterval(clock);
+  },[]);
+  const minutes=updated?Math.max(0,Math.floor((now-Date.parse(updated))/60000)):null;
+  return <div className="muted">
+    <p>{t('Бројеви ученика заокружени на 5 ради заштите приватности')}</p>
+    {minutes===null?<p>{t('Подаци још нису ажурирани.')}</p>:
+      <p>{t('Ажурирано пре')} {minutes} {t('мин')}</p>}
+  </div>;
+}
+
+function Tiles({t,values,small=[]}) {
   return <dl className="m5-tiles">{Object.entries(metrics).map(([key,label])=><div className="panel" key={key}>
-    <dt>{t(label)}</dt><dd>{formatted(values[key],hidden)}</dd>
+    <dt>{t(label)}</dt><dd>{formatted(values,key,small.includes(key)?'< 5':'—')}</dd>
   </div>)}</dl>;
 }
 
@@ -72,7 +88,7 @@ function Region({t,region,period,latin}) {
   const school=schools.find(row=>row.id===selected);
   const detail=useResource('staff',school?local(path+'/school/'+school.id,period):null);
   const pageSize=25;
-  const total=Object.fromEntries(Object.keys(metrics).map(key=>[key,schools.some(row=>row[key]===null)?null:schools.reduce((sum,row)=>sum+row[key],0)]));
+  const total={...directory.data?.total,structural_zero:directory.data?.structural_zero};
   return <>
     <ResourceStatus t={t} resource={directory}/>
     {directory.data&&<>
@@ -81,7 +97,8 @@ function Region({t,region,period,latin}) {
         <Select t={t} label="Општина" items={cities.map(city=>[city,city])} value={city} onChange={event=>{setCity(event.target.value);setPage(0);}} optional wrap/>
         <a className="document-download" href={'/api/v1'+local(path,{...filters,format:'csv',script:latin?'latn':'cyrl'})}>{t('Преузми CSV')}</a>
       </div>
-      <Tiles t={t} values={school??total}/>
+      <Disclosure t={t} updated={directory.data.refreshed_at}/>
+      <Tiles t={t} values={school??total} small={school?[]:directory.data.small_tiles}/>
       {school&&<section className="panel stack">
         <h2>{t(school.name)}</h2>
         <button onClick={()=>setSelected('')}>{t('Све школе')}</button>
@@ -94,7 +111,7 @@ function Region({t,region,period,latin}) {
         <Table t={t} headers={['Школа','Општина',...Object.values(metrics)]}
           rows={schools.slice(page*pageSize,(page+1)*pageSize).map(row=>[
             <button key={row.id} onClick={()=>setSelected(row.id)}>{t(row.name)}</button>,
-            row.city??'—',...Object.keys(metrics).map(key=>formatted(row[key],'< 5'))])}/>
+            row.city??'—',...Object.keys(metrics).map(key=>formatted(row,key,'< 5'))])}/>
         {schools.length>pageSize&&<div className="actions">
           <button disabled={page===0} onClick={()=>setPage(page-1)}>{t('Претходна страна')}</button>
           <span>{page*pageSize+1}–{Math.min(schools.length,(page+1)*pageSize)} / {schools.length}</span>
@@ -110,10 +127,12 @@ function National({t,period}) {
   return <>
     <ResourceStatus t={t} resource={resource}/>
     {resource.data&&<>
-      <Tiles t={t} values={resource.data.total} hidden="—"/>
+      <Disclosure t={t} updated={resource.data.refreshed_at}/>
+      <Tiles t={t} values={{...resource.data.total,structural_zero:resource.data.structural_zero}}
+        small={resource.data.small_tiles}/>
       <p className="muted">{t('Мале вредности су приказане као „< 5”. Црта означава скривен збир.')}</p>
       <Table t={t} headers={['Школска управа',...Object.values(metrics)]} rows={resource.data.regions.map(row=>[
-        t(row.name),...Object.keys(metrics).map(key=>formatted(row.metrics[key],'< 5'))])}/>
+        t(row.name),...Object.keys(metrics).map(key=>formatted({...row.metrics,structural_zero:row.structural_zero},key,'< 5'))])}/>
     </>}
   </>;
 }
@@ -142,6 +161,7 @@ const codebookErrors={
 };
 const editorFields={
   code:'Шифра',name:'Назив',numeric:'Бројчано оцењивање',profile:'Профил',grade:'Разред',
+  level:'Врста школе',duration:'Трајање у годинама',values:'Вредности',
   subject:'Предмет',weeklyHours:'Часова недељно',minimumGrades:'Најмањи број оцена',action:'Радње',
 };
 
@@ -170,6 +190,15 @@ function jsonFieldPosition(raw,wanted) {
   return position;
 }
 
+const editableCatalogs=[
+  ['subjects',['code','name','numeric'],{code:'',name:'',numeric:true},'Додај предмет'],
+  ['profiles',['code','name','level','duration'],{code:'',name:'',level:'primary',duration:8},'Додај профил'],
+  ['curricula',['profile','grade','subject','weeklyHours','minimumGrades'],
+    {profile:'',grade:1,subject:'',weeklyHours:1,minimumGrades:2},'Додај ред наставног плана'],
+  ['gradeTypes',['code','name'],{code:'',name:''},'Додај врсту оцене'],
+  ['behaviourScales',['code','name','values'],{code:'',name:'',values:['']},'Додај скалу владања'],
+];
+
 function CatalogTables({t,entries,update}) {
   const [focus,setFocus]=useState(null);
   function edit(key,index,field,value) {
@@ -194,14 +223,28 @@ function CatalogTables({t,entries,update}) {
         {options.map((item,position)=><option key={position} value={item.code}>{item.code} · {t(item.name)}</option>)}
       </select>;
     }
-    const number=['grade','weeklyHours','minimumGrades'].includes(field);
+    if (field==='level') return <select aria-label={label} value={row.level}
+      onChange={event=>edit(key,index,field,event.target.value)}>
+      {levels.map(([value,name])=><option key={value} value={value}>{t(name)}</option>)}
+    </select>;
+    if (field==='values') return <div className="stack">
+      {row.values.map((value,position)=><div className="form-row" key={position}>
+        <input aria-label={label+' '+(position+1)} value={value} maxLength={120} onChange={event=>
+          edit(key,index,field,row.values.map((prior,i)=>i===position?event.target.value:prior))}/>
+        <button type="button" disabled={row.values.length===1} aria-label={t('Уклони вредност')+' '+(position+1)}
+          onClick={()=>edit(key,index,field,row.values.filter((_,i)=>i!==position))}>{t('Уклони')}</button>
+      </div>)}
+      <button type="button" disabled={row.values.length>=20}
+        onClick={()=>edit(key,index,field,[...row.values,''])}>{t('Додај вредност')}</button>
+    </div>;
+    const number=['grade','duration','weeklyHours','minimumGrades'].includes(field);
     return <input aria-label={label} type={number?'number':'text'} min={number?1:undefined}
       step={field==='weeklyHours'?'any':number?1:undefined} value={row[field]??''}
       ref={element=>{if (element&&autofocus) {element.focus();setFocus(null);}}}
       onChange={event=>edit(key,index,field,number&&event.target.value!==''?Number(event.target.value):
         field==='minimumGrades'?undefined:event.target.value)}/>;
   }
-  return [['subjects',['code','name','numeric']],['curricula',['profile','grade','subject','weeklyHours','minimumGrades']]].map(([key,fields])=>
+  return editableCatalogs.map(([key,fields,empty,addLabel])=>
     <section key={key} className="stack">
       <h2>{t(catalogs[key])}</h2>
       <Table t={t} headers={[...fields.map(field=>editorFields[field]),editorFields.action]}
@@ -210,9 +253,8 @@ function CatalogTables({t,entries,update}) {
             onClick={()=>changeRows(key,entries[key].filter((_,position)=>position!==index),Math.max(0,index-1))}>{t('Уклони')}</button>])}/>
       <div><button type="button" ref={element=>{
         if (element && focus?.key===key && entries[key].length===0) {element.focus();setFocus(null);}
-      }} onClick={()=>changeRows(key,[...entries[key],key==='subjects'?
-        {code:'',name:'',numeric:true}:{profile:'',grade:1,subject:'',weeklyHours:1,minimumGrades:2}],entries[key].length)}>
-        {t(key==='subjects'?'Додај предмет':'Додај ред наставног плана')}</button></div>
+      }} onClick={()=>changeRows(key,[...entries[key],empty],entries[key].length)}>
+        {t(addLabel)}</button></div>
     </section>);
 }
 

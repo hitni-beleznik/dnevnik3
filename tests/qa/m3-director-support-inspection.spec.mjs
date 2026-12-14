@@ -68,7 +68,6 @@ test.describe('F14 director dashboard',() => {
     const scope = scopeOf(data);
     const teacher = apiSession(data.teacher),coordinator = apiSession(data.coordinator);
     const desk = office(request,coordinator,scope);
-    const monday = shiftDate(today(),-((weekdayOf(today()) + 6) % 7) - 7);
     await desk.post('timetable',{ assignment:data.assignment,weekday:1,period:1,shift:'morning',from:shiftDate(today(),-60) });
     await desk.post('timetable/publish');
     const hour = await applied(request,teacher,scope,{ type:'lesson',assignment:data.assignment,date:today(),period:3,block:false,topic:'Сабирање',absences:[data.students[0].id] });
@@ -86,7 +85,8 @@ test.describe('F14 director dashboard',() => {
     await openOffice(page,'Преглед рада школе');
     const tile = name => page.getByRole('button',{ name:new RegExp(name) });
     // The tile covers the fourteen days before today. On a Monday that is two Mondays (today-14 and today-7).
-    const mondays = Array.from({ length:14 },(_,index) => shiftDate(today(),-(index+1))).filter(day => weekdayOf(day) === 1).length;
+    const mondays = one(`select count(*)::int as n from generate_series(1,14) d
+      where extract(isodow from current_date-d)=1`).n;
     await expect(tile('Неуписани часови')).toContainText(String(mondays));
     await expect(tile('Ученици са недовољно оцена')).toContainText(String(data.students.length));
     await expect(tile('Неоправдани изостанци')).toContainText('1');

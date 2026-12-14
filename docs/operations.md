@@ -104,26 +104,34 @@ environment cannot change it.
 
 ## Oversight disclosure
 
-Ministry region cells and regional per-school cells publish zero and mask positive pupil
-outcomes of one through four as „< 5”. A pupil subset is also masked if subtracting it
-from the pupil count would reveal a positive complement of one through four. A zero
-complement is published. Counts of classes, closed classes, lessons and remarks are
-operational counts and always publish. Absence and pending-exam totals count events.
-They also require support from at least five distinct pupils when positive. A pupil
-with several contributing records or enrolments in a region counts once for support.
+The organizer set the disclosure rule on 14 December 2026. Region and Ministry
+views, CSV and KPI tiles round each published pupil count independently to the
+nearest multiple of five. Totals use the original counts, so adding displayed
+cells can give a different result. Any displayed rate uses the original numbers,
+rounded to a whole percent, and is withheld when its denominator is below ten.
 
-A national total is published if it is zero or at least five. When exactly one region
-is masked for a metric, the next smallest eligible region is also masked. The order
-uses the value and then the region ID. Eligible positive cells come first, with
-a populated region's zero as a fallback. A region with no schools has structural
-zeros and never participates in secondary suppression. Each school year and term is
-released independently.
+A pupil cell is suppressed as `< 5` when its count or its row complement is one
+through four. A positive subset that covers the entire row is suppressed too.
+A true zero is published unless its complement is one through four. A dash
+marks a structural zero when there are no pupils. Lesson, class and remark
+counts are operational counts. Absences and pending exams count events, with
+suppression based on the distinct pupils who contribute to them.
 
-The worker updates term-to-date snapshots in the daily school rollup and refreshes
-affected region aggregates. Changes are picked up asynchronously. Both oversight
-read endpoints use the rollups. To enforce the 500 ms database budget on the capped
-synthetic fixture, set `D3_BELGRADE_SEED=1` for `pnpm verify`. Use
-`D3_BELGRADE_SCALE=4` to generate the full volume, or the default scale of one to
-record every fourth teaching day and proportionately fewer marks and absences.
-The benchmark reconnects before each first call and runs seven more on that
-connection.
+When exactly one region's cell is suppressed, suppress the same cell in the
+smallest eligible region with at least five pupils. If there is no eligible
+region, suppress the national total. Region tiles use the regional aggregate.
+For example, school rows with 3 and 12 pupils under the minimum out of 12
+pupils each both suppress that cell. The region tile displays 15 of 25, after
+independent rounding of the original totals of 15 and 24. The regional filters
+change the visible school rows and the CSV selection. The regional tiles
+continue to represent the full region. Terms use the same release rule.
+Directors and class teachers retain their exact school-level views.
+
+The worker updates the changed class and day, then publishes its school and
+applies a delta to the region. The screens show the age of the oldest contributing
+snapshot. To verify the 500 ms read and 50 ms refresh budgets, run `pnpm verify`
+with `D3_BELGRADE_SEED=1`. The default fixture records every fourth teaching day.
+`D3_BELGRADE_SCALE=4` generates the full term. Both scales have the same schools
+and class sizes. The worker reads one class day of source records per ordinary
+change. The full term adds up to four times as many cached daily inputs for the
+affected class, so the quarter-fixture timing does not measure that extra work.

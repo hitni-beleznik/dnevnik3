@@ -292,7 +292,7 @@ test.describe('F08 notifications',() => {
     const sink = await fakePush(context,request,origin);
     await authenticator(context,page);
     await page.goto(origin + '/#setup=' + data.setup);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
     await page.getByRole('button',{ name:'Безбедност' }).click();
     await page.getByRole('button',{ name:'Укључи обавештења о пријави' }).click();

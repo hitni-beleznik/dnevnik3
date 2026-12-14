@@ -169,7 +169,7 @@ test.describe('F17 outage',() => {
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible({ timeout:30000 });
     await expect(page.getByRole('status')).toContainText('Пријавите се поново да бисте послали сачуване уносе.');
     expect(lessonsFor(data.assignment)).toEqual([]);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expectOutbox(page,['applied'],30000);
     expect(lessonsFor(data.assignment)).toHaveLength(1);
   });
@@ -208,7 +208,7 @@ test.describe('F17 outage',() => {
     const secondCredential = credentials.find(credential => credential.credentialId !== firstCredential.credentialId);
     await cdp.send('WebAuthn.removeCredential',{ authenticatorId,credentialId:secondCredential.credentialId });
     await context.unroute('**/api/v1/sync/push');
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:first.label })).toBeVisible();
     expect((await storedAccount(page)).device).toBe(firstAccount.device);
     await expectOutbox(page,['applied']);

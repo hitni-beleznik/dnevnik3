@@ -12,8 +12,8 @@ export function messageRoutes(app,prefix,{ security,plane }) {
   const parent = plane === 'parent';
   const threads = parent ? 'parent_message_threads' : 'message_threads';
   const messages = parent ? 'parent_messages' : 'messages';
-  const get = (path,schema,handler) => app.get(prefix+path,schema,(request,reply) => security.run(request,client => {
-    if (parent) reply.header('x-data-source','standby');
+  const get = (path,schema,handler) => app.get(prefix+path,schema,(request,reply) => security.run(request,(client,_keys,source) => {
+    if (parent) reply.header('x-data-source',source);
     return handler(client,request);
   }));
   const post = (path,schema,handler) => app.post(prefix+path,body(schema),req =>

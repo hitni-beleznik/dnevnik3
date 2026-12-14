@@ -92,15 +92,15 @@ test.describe('S36 Ministry: disclosure control',() => {
       return (await call(request,ministry,'GET','/oversight/national?year='+year+'&term=1')).body;
     };
     const overview = await fetchNational();
-    expect(cells(overview,small)).toMatchObject({ pupils:12,under_minimum:null });
-    expect(cells(overview,large)).toMatchObject({ pupils:12,under_minimum:null,unjustified:null }); // secondary suppression
+    expect(cells(overview,small)).toMatchObject({ pupils:10,under_minimum:null });
+    expect(cells(overview,large)).toMatchObject({ pupils:10,under_minimum:null,unjustified:null }); // secondary suppression
     expect(cells(overview,empty)).toMatchObject({pupils:0,under_minimum:0,unjustified:0,classes:0});
     expect(overview.total.under_minimum).toBeGreaterThanOrEqual(9);
     absences(fixtures(newRegion(),4),false); // second primary suppression releases the other region
     expect(cells(await fetchNational(),large)).toMatchObject({under_minimum:5,unjustified:6});
     const inspector=account('region',small);
     const route='/oversight/region/'+small+'?year='+year+'&term=1';
-    expect((await call(request,inspector,'GET',route)).body.schools[0]).toMatchObject({pupils:12,under_minimum:null,classes:1,unjustified:null});
+    expect((await call(request,inspector,'GET',route)).body.schools[0]).toMatchObject({pupils:10,under_minimum:null,classes:1,unjustified:null});
   });
 
   test('S36-E2 four pupils spread over two schools stay hidden while the national total is published',async ({ request }) => {
@@ -109,7 +109,7 @@ test.describe('S36 Ministry: disclosure control',() => {
     schoolIn(region,6,4);
     schoolIn(region,6,4);   // 2 + 2 under the minimum
     const overview = await national(request,ministry);
-    expect(cells(overview,region)).toMatchObject({ pupils:12,under_minimum:null });
+    expect(cells(overview,region)).toMatchObject({ pupils:10,under_minimum:null });
     expect(overview.total.under_minimum).toBeGreaterThanOrEqual(5);
   });
 
@@ -123,12 +123,12 @@ test.describe('S36 Ministry: disclosure control',() => {
     expect(complement === null || complement >= 5,'pupils ' + shown.pupils + ', under the minimum ' + shown.under_minimum).toBe(true);
   });
 
-  test('S36-N2 publishes a zero complement under the adopted release rule [BUG-074]',async ({ request }) => {
+  test('S36-N2 hides a pupil outcome when every pupil is in that outcome [BUG-074]',async ({ request }) => {
     const ministry = account('ministry');
     const region = newRegion();
     schoolIn(region,12,0);
     const shown = cells(await national(request,ministry),region);
-    expect(shown).toMatchObject({pupils:12,under_minimum:12});
+    expect(shown).toMatchObject({pupils:10,under_minimum:null});
   });
 
   test('S36-E3 a region without schools, or with no closed class yet, does not blank the national totals [BUG-075]',async ({ request }) => {

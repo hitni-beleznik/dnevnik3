@@ -1,5 +1,5 @@
 // M5 review, round 2 — probes on top of m5-review.spec.mjs at 508ad40.
-// Case IDs match the QA test plan. test.fail() marks a reproduced bug (see the QA bug log).
+// Case IDs match the QA test plan. Disclosure expectations follow the organizer’s round 3 rule.
 import { randomUUID,randomBytes,generateKeyPairSync,createHash,sign as nodeSign } from 'node:crypto';
 import { readFileSync,mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -81,7 +81,7 @@ function absencesOfOne(data,year) {
 const offset = () => 30000 + Math.floor(Math.random() * 3000) * 210;
 
 test.describe('S36 round 2: differencing',() => {
-  test.fail('S36-R1 national pupils minus national „under the minimum” is not a cell of one to four [BUG-085]',async ({ request },info) => {
+  test('S36-R1 national pupils minus national „under the minimum” is not a cell of one to four [BUG-085]',async ({ request },info) => {
     const ministry = account('ministry');
     const year = ownYear(offset(info,22000));
     const a = newRegion(),b = newRegion(),c = newRegion();
@@ -92,16 +92,17 @@ test.describe('S36 round 2: differencing',() => {
     expect(cells(body,c).under_minimum,'the regional cell itself is hidden').toBeNull();
     const { pupils:all,under_minimum:low } = body.total;
     expect(all === null || low === null || all === low || all - low >= 5,'national: ' + all + ' pupils, ' + low + ' under the minimum').toBe(true);
+    expect(body.total).toMatchObject({pupils:35,under_minimum:null});
   });
 
-  test.fail('S36-R2 one hidden region is not worked out from the total when the other hidden region has no pupils [BUG-086]',async ({ request },info) => {
+  test('S36-R2 one hidden region is not worked out from the total when the other hidden region has no pupils [BUG-086]',async ({ request },info) => {
     const ministry = account('ministry');
     const year = ownYear(offset(info,23000));
     const only = newRegion();
     absencesOfOne(schoolInYear(only,year,9),year);   // 12 pupils, 9 under the minimum, 6 absences of one pupil
     await drained();
     const { body } = await call(request,ministry,'GET','/oversight/national?year=' + year + '&term=1');
-    expect(cells(body,only)).toMatchObject({ pupils:12,under_minimum:null,unjustified:null });
+    expect(cells(body,only)).toMatchObject({ pupils:10,under_minimum:null,unjustified:null });
     const worked = {};
     for (const key of ['under_minimum','unjustified']) {
       // What a reader does: a hidden cell of a region with no pupils is zero; whatever is left of the total belongs to the rest.
@@ -113,7 +114,7 @@ test.describe('S36 round 2: differencing',() => {
     expect(worked).toEqual({});
   });
 
-  test.fail('S36-R3 the pupil counts of two terms do not differ by one to four [BUG-087]',async ({ request },info) => {
+  test('S36-R3 the pupil counts of two terms do not differ by one to four [BUG-087]',async ({ request },info) => {
     const ministry = account('ministry');
     const year = ownYear(offset(info,24000));
     const region = newRegion();
@@ -124,7 +125,8 @@ test.describe('S36 round 2: differencing',() => {
     const at = async half => cells((await call(request,ministry,'GET','/oversight/national?year=' + year + '&term=' + half)).body,region).pupils;
     const first = await at('1'),second = await at('2');
     info.annotations.push({ type:'terms',description:first + ' → ' + second });
-    expect(first === null || second === null || first === second || Math.abs(first - second) >= 5,first + ' and ' + second).toBe(true);
+    expect(first).toBe(10);
+    expect(second).toBe(first);
   });
 
   test('S36-R4 a region whose only school has three pupils: the pupil count and the next smallest region are hidden, zeros stay',async ({ request },info) => {
@@ -148,16 +150,16 @@ test.describe('S36 round 2: differencing',() => {
 test.describe('S35 round 2: the regional view',() => {
   test('S35-R1 the CSV and the list hide the same cells; another year, term or filter never opens one',async ({ request }) => {
     const region = newRegion();
-    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (shown)
+    const low = schoolIn(region,12,9),all = schoolIn(region,12,0);   // 3 under the minimum (hidden), 12 of 12 (hidden)
     const who = account('region',region);
     await drained();
     const base = '/oversight/region/' + region + '?year=' + YEAR + '&term=' + term();
     const list = (await call(request,who,'GET',base)).body.schools;
-    expect(list.find(row => row.id === low.school)).toMatchObject({ pupils:12,under_minimum:null });
-    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:12,under_minimum:12 });
+    expect(list.find(row => row.id === low.school)).toMatchObject({ pupils:10,under_minimum:null });
+    expect(list.find(row => row.id === all.school)).toMatchObject({ pupils:10,under_minimum:null });
     const csv = await (await request.get(origin + '/api/v1' + base + '&format=csv',{ headers:{ cookie:who.cookie,origin } })).text();
     const rows = csv.replace(/^﻿/u,'').split('\r\n').slice(1).map(line => line.split('","'));
-    expect(rows.map(row => row[6]).sort()).toEqual(['12','< 5']);
+    expect(rows.map(row => row[6]).sort()).toEqual(['< 5','< 5']);
     for (const filter of ['&level=primary','&city=' + encodeURIComponent(list[0].city ?? 'x')]) {
       for (const row of (await call(request,who,'GET',base + filter)).body.schools) {
         if (row.id === low.school) expect(row.under_minimum).toBeNull();
@@ -166,17 +168,24 @@ test.describe('S35 round 2: the regional view',() => {
     expect(JSON.stringify(list)).not.toMatch(/total|sum/u);
   });
 
-  test.fail('S35-R2 the regional tile does not say „< 5” for a total of fifteen [BUG-088]',async ({ page,context,request }) => {
+  test('S35-R2 the regional tile does not say „< 5” for a total of fifteen [BUG-088]',async ({ page,context,request }) => {
     const region = newRegion();
-    schoolIn(region,12,9); schoolIn(region,12,0);   // 3 + 12 under the minimum
     const user = person('region',region);
+    schoolIn(region,12,9);
+    await drained();
+    const url='/oversight/region/'+region+'?year='+YEAR+'&term='+term();
+    const small=(await call(request,apiSession(user),'GET',url)).body;
+    expect(small.total.under_minimum).toBeNull();
+    expect(small.small_tiles).toContain('under_minimum');
+    schoolIn(region,12,0);   // 3 + 12 under the minimum
     await drained();
     await authenticator(context,page);
     await staffSignIn(page,setupLink(user));
     await page.getByRole('button',{ name:'Преглед школске управе',exact:true }).click();
     await expect(page.getByRole('link',{ name:'Преузми CSV' })).toBeVisible();
     const tile = page.locator('.m5-tiles div').filter({ hasText:'премало оцена' }).locator('dd');
-    await expect(tile).not.toHaveText('< 5');
+    await expect(tile).toHaveText('15');
+    await expect(page.getByText(/Ажурирано пре \d+ мин/u)).toBeVisible();
   });
 });
 
@@ -315,6 +324,24 @@ function passkeySession(user) {
   ]);
   return who;
 }
+async function browserPasskey(context,page,user) {
+  await authenticator(context,page);
+  await staffSignIn(page,setupLink(user));
+  const cookie=(await context.cookies(origin)).find(item=>item.name==='__Host-dnevnik3-staff');
+  return {cookie:cookie.name+'='+cookie.value,plane:'staff'};
+}
+
+async function unlinkProof(request,page,passkey) {
+  const challenge=await call(request,passkey,'POST','/auth/eid/unlink-options',{});
+  expect(challenge.status).toBe(200);
+  const {attempt,options}=challenge.body;
+  const response=await page.evaluate(async input=>{
+    const publicKey=PublicKeyCredential.parseRequestOptionsFromJSON(input);
+    return (await navigator.credentials.get({publicKey})).toJSON();
+  },options);
+  return {attempt,response};
+}
+
 async function eid(request,{ mode,who,finishAs = who,subject = randomBytes(32).toString('hex') }) {
   const start = await request.post(origin + '/api/v1/auth/eid/start',{ headers:{ origin,...(who ? { cookie:who.cookie } : {}) },data:{ mode },failOnStatusCode:false });
   if (start.status() !== 200) return { stage:'start',status:start.status() };
@@ -335,7 +362,7 @@ async function eid(request,{ mode,who,finishAs = who,subject = randomBytes(32).t
 test.describe('eID round 2',() => {
   test.skip(!eidOn,'runs with QA_EID=1');
 
-  test.fail('EID-R1 signing out of the session that made the link leaves the link in place [BUG-089]',async ({ request }) => {
+  test('EID-R1 signing out of the session that made the link leaves the link in place [BUG-089]',async ({ request }) => {
     const data = seedTeacher();
     const passkey = passkeySession(data.teacher);
     const linked = await eid(request,{ mode:'link',who:passkey });
@@ -347,27 +374,33 @@ test.describe('eID round 2',() => {
     expect((await eid(request,{ mode:'login',subject:linked.subject })).status).toBe(200);
   });
 
-  test.fail('EID-R2 removing the eID ends the session that was opened with it [BUG-090]',async ({ request }) => {
+  test('EID-R2 removing the eID ends the session that was opened with it [BUG-090]',async ({ request,context,page }) => {
     const data = seedTeacher();
-    const passkey = passkeySession(data.teacher);
+    const passkey = await browserPasskey(context,page,data.teacher);
     const linked = await eid(request,{ mode:'link',who:passkey });
     const login = await eid(request,{ mode:'login',subject:linked.subject });
     expect((await call(request,login.who,'GET','/home')).status).toBe(200);
-    expect((await call(request,passkey,'DELETE','/auth/eid/link',{})).status).toBe(200);
+    await page.getByRole('button',{name:'Безбедност',exact:true}).click();
+    await page.getByRole('button',{name:'Уклони еИД',exact:true}).click();
+    await expect(page.getByText('еИД је уклоњен.',{exact:true})).toBeVisible();
     expect((await eid(request,{ mode:'login',subject:linked.subject })).status,'a new sign-in after the removal').toBe(401);
     expect((await call(request,login.who,'GET','/home')).status,'the session opened with the removed eID').toBe(401);
   });
 
-  test('EID-R3 removal: refused from an eID session, written to the audit trail, and the same identity can be linked again',async ({ request }) => {
+  test('EID-R3 removal: refused from an eID session, written to the audit trail, and the same identity can be linked again',async ({ request,context,page }) => {
     const data = seedTeacher();
-    const passkey = passkeySession(data.teacher);
+    const passkey = await browserPasskey(context,page,data.teacher);
     const linked = await eid(request,{ mode:'link',who:passkey });
     const login = await eid(request,{ mode:'login',subject:linked.subject });
     expect((await call(request,login.who,'DELETE','/auth/eid/link',{})).status).toBe(403);
+    expect((await call(request,apiSession(data.teacher),'DELETE','/auth/eid/link',{})).status).toBe(403);
     expect((await call(request,login.who,'GET','/auth/eid/link')).body.linked_at).toBeTruthy();
     expect((await call(request,apiSession(seedTeacher().teacher),'GET','/auth/eid/link')).body.linked_at).toBeNull();
-    expect((await call(request,passkey,'DELETE','/auth/eid/link',{})).status).toBe(200);
-    expect((await call(request,passkey,'DELETE','/auth/eid/link',{})).status,'a second removal').toBe(200);
+    expect((await call(request,passkey,'DELETE','/auth/eid/link',{})).status,'no confirmation').toBe(403);
+    const proof=await unlinkProof(request,page,passkey);
+    expect((await call(request,passkey,'DELETE','/auth/eid/link',proof)).status).toBe(200);
+    expect((await call(request,passkey,'DELETE','/auth/eid/link',proof)).status,'replayed confirmation').toBe(401);
+    expect((await call(request,passkey,'DELETE','/auth/eid/link',await unlinkProof(request,page,passkey))).status,'a second removal').toBe(200);
     await expect.poll(() => sql("select payload->>'event' as event from audit_log where table_name='eid_links' and actor_id=$1 order by id",[data.teacher]).map(row => row.event))
       .toEqual(['eid_linked','eid_unlinked']);
     expect((await eid(request,{ mode:'link',who:passkey,subject:linked.subject })).status).toBe(200);
@@ -396,17 +429,27 @@ test.describe('eID round 2',() => {
 });
 
 test.describe('Accounts above the school, round 2',() => {
-  test.fail('SEC-R1 a first sign-in of a Ministry account raises the new-sign-in alert, as it does for a teacher [BUG-091]',async ({ browser }) => {
+  test('SEC-R1 a first sign-in of a Ministry account raises the new-sign-in alert, as it does for a teacher [BUG-091]',async ({ browser,request }) => {
     const alerts = async user => {
       const context = await browser.newContext();
-      const page = await context.newPage();
-      await authenticator(context,page);
-      await staffSignIn(page,setupLink(user));
-      await context.close();
-      return one("select count(*)::int as n from notifications where user_id=$1 and kind='login_alert'",[user]).n;
+      try {
+        const page = await context.newPage();
+        const who=await browserPasskey(context,page,user);
+        const notices=await call(request,who,'GET','/notifications');
+        expect(notices.status).toBe(200);
+        expect((await call(request,who,'POST','/me/quiet-hours',{start:'21:00',end:'07:00'})).status).toBe(200);
+        return notices.body.filter(item=>item.kind==='login_alert').length;
+      } finally { await context.close(); }
     };
     expect(await alerts(seedTeacher().teacher),'control: a teacher').toBeGreaterThan(0);
-    expect(await alerts(person('ministry')),'a Ministry account').toBeGreaterThan(0);
+    for (const [role,region] of [['ministry',null],['region',newRegion()]]) {
+      const user=person(role,region);
+      sql('insert into app.verified_addresses(user_id,email) values($1,$2)',[user,'r3-'+user+'@example.invalid']);
+      expect(await alerts(user),role).toBe(1);
+      const mail=()=>one(`select count(*)::int as n from jobs.mail_outbox o join sessions s
+        on o.dedupe=('login:'||s.id||':account') where s.user_id=$1 and o.school_id is null and o.sent_at is not null`,[user]).n;
+      await expect.poll(mail).toBe(1);
+    }
   });
 });
 
@@ -461,6 +504,22 @@ test.describe('Screens, round 2',() => {
       await yearSelect.selectOption(year);
       await expect(page.getByText('Нема објављених верзија.')).toBeVisible();
       await page.getByLabel('Ознака нове верзије').fill('Р2 ' + width);
+      await page.getByRole('button',{name:'Додај профил',exact:true}).focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByLabel('Профили 2 · Шифра',{exact:true})).toBeFocused();
+      await page.getByLabel('Профили 2 · Шифра',{exact:true}).fill('GIM');
+      await page.getByLabel('Профили 2 · Назив',{exact:true}).fill('Гимназија');
+      await page.getByLabel('Профили 2 · Врста школе',{exact:true}).selectOption('secondary');
+      await page.getByLabel('Профили 2 · Трајање у годинама',{exact:true}).fill('4');
+      await page.getByRole('button',{name:'Додај врсту оцене',exact:true}).click();
+      await page.getByLabel('Врсте оцена 2 · Шифра',{exact:true}).fill('WRITTEN');
+      await page.getByLabel('Врсте оцена 2 · Назив',{exact:true}).fill('Писмено');
+      await page.getByRole('button',{name:'Додај скалу владања',exact:true}).click();
+      await page.getByLabel('Скале владања 2 · Шифра',{exact:true}).fill('GIM');
+      await page.getByLabel('Скале владања 2 · Назив',{exact:true}).fill('Владање у гимназији');
+      await page.getByLabel('Скале владања 2 · Вредности 1',{exact:true}).fill('Добро');
+      await page.getByRole('button',{name:'Додај вредност',exact:true}).last().click();
+      await page.getByLabel('Скале владања 2 · Вредности 2',{exact:true}).fill('Примерно');
       await page.getByRole('button',{ name:'Додај предмет',exact:true }).click();
       const subjects = await page.getByLabel(/^Предмети \d+ · Шифра$/u).count();
       await page.getByLabel('Предмети ' + subjects + ' · Шифра').fill('fiz');   // lower case: not a valid code
@@ -494,6 +553,9 @@ test.describe('Screens, round 2',() => {
       await page.getByRole('button',{ name:'Објави верзију',exact:true }).click();
       await expect(page.getByText('Шифарник је објављен.')).toBeVisible();
       const stored = one('select entries from app.year_codebooks where year_id=$1',[year]).entries;
+      expect(stored.profiles[1]).toEqual({code:'GIM',name:'Гимназија',level:'secondary',duration:4});
+      expect(stored.gradeTypes[1]).toEqual({code:'WRITTEN',name:'Писмено'});
+      expect(stored.behaviourScales[1]).toEqual({code:'GIM',name:'Владање у гимназији',values:['Добро','Примерно']});
       expect(stored.subjects.some(row => row.code === 'FIZ' && row.name === 'Физика')).toBe(true);
       expect(stored.curricula.some(row => row.subject === 'FIZ' && row.grade === 6 && row.weeklyHours === 2)).toBe(true);
       expect(message).toMatch(/subjects\.\d+\.code/u);

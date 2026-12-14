@@ -16,15 +16,19 @@ test.describe('CAL school calendar',() => {
     const scope = scopeOf(data);
     await authenticator(context,page);
     await staffSignIn(page,setupLink(data.coordinator));
+    const localDay = today();
+    // In Belgrade this instant is shortly after midnight, on the previous UTC date.
+    await page.clock.setFixedTime(new Date(shiftDate(localDay,-1)+'T23:30:00Z'));
     await openOffice(page,'Школски календар');
     await scan(page,'S30 calendar');
     await expectNoSideScroll(page);
     const grid = page.getByRole('table',{ name:'Календар' });
     const start = grid.getByRole('button',{ pressed:true });
+    await expect(start).toHaveAttribute('id','calendar-' + localDay);
     await start.focus();
     // One day back with the arrow key; the selection and the focus move together.
     await page.keyboard.press('ArrowLeft');
-    const day = shiftDate(today(),-1);
+    const day = shiftDate(localDay,-1);
     const chosen = grid.getByRole('button',{ pressed:true });
     await expect(chosen).toBeFocused();
     await expect(chosen).toHaveAttribute('id','calendar-' + day);

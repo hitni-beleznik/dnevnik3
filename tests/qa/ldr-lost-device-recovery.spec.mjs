@@ -45,14 +45,14 @@ test.describe('LDR lost-device recovery',() => {
       await expect(phone.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
       await scan(phone,'S01 setup');
       await shot(phone,'ldr-h1-setup');
-      await phone.getByRole('button',{ name:'Пријави ме' }).click();
+      await phone.getByRole('button',{ name:'Пријави ме',exact:true }).click();
       await expect(phone.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
       await expect(phone.getByRole('heading',{ name:data.label })).toBeVisible();
       expect(new URL(phone.url()).hash).toBe('');
       expect(state(data.teacher)).toMatchObject({ sessions:1,passkeys:1,open_links:0 });
     } finally { await fresh.close(); }
     // The lost device still holds the old passkey: it must not get back in.
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
   });
 
@@ -91,7 +91,7 @@ test.describe('LDR lost-device recovery',() => {
     const stale = newest === first ? second : first;
     await authenticator(context,page);
     await page.goto(origin + '/#setup=' + stale);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     await staffSignIn(page,newest);
   });
@@ -114,11 +114,11 @@ test.describe('LDR lost-device recovery',() => {
     await page.goto(origin + '/#setup=' + data.setup);
     await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
     await context.setOffline(true);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није довршена. Покушајте поново.',{ timeout:15000 });
     expect(state(data.teacher).open_links).toBe(1);
     await context.setOffline(false);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
   });
 
@@ -147,7 +147,7 @@ test.describe('LDR lost-device recovery',() => {
     await page.goto(origin + '/#setup=' + data.setup);
     await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
     await page.waitForTimeout(3500);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     expect(state(data.teacher)).toMatchObject({ sessions:0,passkeys:0 });
   });
@@ -158,7 +158,7 @@ test.describe('LDR lost-device recovery',() => {
     await page.goto(origin + '/#setup=' + data.setup);
     await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
     await expectNoSideScroll(page);
-    const button = await page.getByRole('button',{ name:'Пријави ме' }).boundingBox();
+    const button = await page.getByRole('button',{ name:'Пријави ме',exact:true }).boundingBox();
     expect(button.x + button.width).toBeLessThanOrEqual(320);
     await shot(page,'ldr-e13-setup-320');
   });
@@ -168,7 +168,7 @@ test.describe('LDR lost-device recovery',() => {
     await authenticator(context,page);
     await page.goto(origin + '/#setup=' + data.setup);
     await expect(page.getByRole('heading',{ name:'Подесите приступ' })).toBeVisible();
-    await tabTo(page,page.getByRole('button',{ name:'Пријави ме' }));
+    await tabTo(page,page.getByRole('button',{ name:'Пријави ме',exact:true }));
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
   });
@@ -235,7 +235,7 @@ test.describe('LDR lost-device recovery',() => {
       await authenticator(thief,tab);
       for (const link of [setup,setupLink(data.teacher,{ expired:true })]) {
         await tab.goto(origin + '/#setup=' + link);
-        await tab.getByRole('button',{ name:'Пријави ме' }).click();
+        await tab.getByRole('button',{ name:'Пријави ме',exact:true }).click();
         await expect(tab.getByRole('status')).toContainText('Пријава није успела.');
         await tab.goto('about:blank');
       }
@@ -251,7 +251,7 @@ test.describe('LDR lost-device recovery',() => {
     expect((await issue(request,makeSession(data.coordinator,'staff').cookie,{ user:data.teacher,recover:true })).status()).toBe(403);
     await authenticator(context,page);
     await page.goto(origin + '/#setup=' + pending);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     expect(one('select count(*)::int as total from users where id=$1',[data.teacher]).total,'staff accounts are never deleted').toBe(1);
   });

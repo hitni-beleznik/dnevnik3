@@ -138,7 +138,10 @@ test('signed offline lesson and grade reach the guardian through the standby and
     await authenticator(parent,child);
     const gradeResponse = child.waitForResponse(res=>res.url().includes('/children/'+data.child+'/grades') && res.status()===200);
     await signIn(child,'/?plane=parent#invite='+data.invite,'Лана Лугарић');
-    expect((await (await gradeResponse).allHeaders())['x-data-source']).toBe('standby');
+    const response=await gradeResponse;
+    expect(['primary','standby']).toContain(response.headers()['x-data-source']);
+    await expect.poll(()=>child.evaluate(async url=>
+      (await fetch(url,{cache:'no-store'})).headers.get('x-data-source'),response.url())).toBe('standby');
     expect((await parent.cookies()).find(cookie=>cookie.name==='__Host-dnevnik3-parent')).toMatchObject({
       domain:new URL(parentOrigin).hostname,path:'/',secure:true,httpOnly:true,sameSite:'Strict',
     });

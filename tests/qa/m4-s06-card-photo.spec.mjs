@@ -2,7 +2,7 @@
 // basic data and contacts by role, class-teacher notes, absences tab.
 // The author's happy path is in m4-office.spec.mjs (`S06 photo re-encoding …`).
 import { randomUUID } from 'node:crypto';
-import { test,expect,seedTeacher,seedGuardian,acceptedGuardian,seedLesson,authenticator,staffSignIn,scan,expectNoSideScroll,
+import { test,expect,compose,seedTeacher,seedGuardian,acceptedGuardian,seedLesson,authenticator,staffSignIn,scan,expectNoSideScroll,
   sql,one,today,shiftDate,origin,parentOrigin } from './support/qa.mjs';
 import { apiSession,call,parentGet,assignColleague } from './support/m2.mjs';
 import { office,scopeOf,seedRole,seedRegional,button } from './support/m3.mjs';
@@ -142,11 +142,15 @@ test.describe('S06 student card and photo',() => {
     expect((await request.get(parentOrigin + '/papi/v1/children/' + pupil.id + '/photo',{ failOnStatusCode:false })).status()).toBe(401);
     expect((await parentGet(request,own,'/students/' + pupil.id + '/details',() => true)).status,'the staff card is not on the family plane').toBe(404);
     expect((await parentGet(request,own,'/children/' + pupil.id + '/details',() => true)).status).toBe(404);
-    sql('update guardians set access_enabled=false where student_id=$1 and user_id=$2',[pupil.id,own.user]);
-    expect((await get(own,pupil.id)).status(),'access switched off').toBe(404);
-    sql('update guardians set access_enabled=true where student_id=$1 and user_id=$2',[pupil.id,own.user]);
-    sql('update sessions set revoked_at=now() where id=$1',[own.session]);
-    expect((await get(own,pupil.id)).status(),'revoked session').toBe(401);
+    const replay = action => compose('exec','-T','pg-standby','psql','-XAt','-U','postgres','-c','select pg_wal_replay_'+action+'()');
+    replay('pause');
+    try {
+      sql('update guardians set access_enabled=false where student_id=$1 and user_id=$2',[pupil.id,own.user]);
+      expect((await get(own,pupil.id)).status(),'access switched off while the standby is paused').toBe(404);
+      sql('update guardians set access_enabled=true where student_id=$1 and user_id=$2',[pupil.id,own.user]);
+      sql('update sessions set revoked_at=now() where id=$1',[own.session]);
+      expect((await get(own,pupil.id)).status(),'revoked session while the standby is paused').toBe(401);
+    } finally { replay('resume'); }
   });
 
   test('S06-E3 card data by role: date of birth and address for the class teacher and the office, contacts not for the pedagogue, notes for the class teacher alone',async ({ request }) => {

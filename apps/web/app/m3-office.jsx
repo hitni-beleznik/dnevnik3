@@ -365,7 +365,7 @@ function Calendar({t,scope,school,year}) {
   const resource=useResource('staff',officeUrl('calendar',scope));
   const proposals=useResource('staff',officeUrl('calendar/proposals',scope));
   const action=useOfficeAction(scope,()=>{resource.reload();proposals.reload();});
-  const [day,setDay]=useState(()=>new Date().toISOString().slice(0,10));
+  const [day,setDay]=useState(()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Belgrade'}).format(new Date()));
   const [kind,setKind]=useState('school');
   const data=resource.data;
   const month=day.slice(0,7);

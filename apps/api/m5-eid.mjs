@@ -1,5 +1,6 @@
 import { createPublicKey,randomUUID,verify } from 'node:crypto';
 import { z } from 'zod';
+import { generateAuthenticationOptions,verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { uuid } from '../../packages/domain/write.mjs';
 import { rawToDer } from '../../packages/sync/signature.mjs';
 import { deviceKey } from './auth.mjs';
@@ -88,11 +89,42 @@ export function eidRoutes(app,prefix,{security,origin,redis,db}) {
   app.get(base,noInput,async ()=>({enabled}));
   app.get(base+'/link',noInput,req=>security.run(req,async client=>
     (await client.query('select app.account_eid() as linked_at')).rows[0],{credential:true}));
-  app.delete(base+'/link',body(z.strictObject({}).default({})),req=>security.run(req,async client=>{
+  if (!enabled) return;
+  const rpID=new URL(origin).hostname;
+  async function requirePasskey(client,session) {
+    if (!(await client.query('select app.eid_passkey_session($1) as allowed',[session])).rows[0].allowed)
+      throw new Failure(403,'passkey_required');
+  }
+  app.post(base+'/unlink-options',body(z.strictObject({}).default({})),req=>security.run(req,async (client,[session])=>{
+    await requirePasskey(client,session);
+    const attempt=randomToken();
+    const options=await generateAuthenticationOptions({rpID,userVerification:'required'});
+    await redis.set('eid-unlink:'+session+':'+attempt,options.challenge,{EX:180});
+    return {attempt,options};
+  },{credential:true}));
+  const unlink=z.strictObject({attempt:token,response:z.object({id:z.base64url().max(2048)}).passthrough()});
+  app.delete(base+'/link',body(unlink.partial().default({})),req=>security.run(req,async (client,[session])=>{
+    await requirePasskey(client,session);
+    const input=unlink.safeParse(req.body);
+    if (!input.success) throw new Failure(403,'passkey_required');
+    const {attempt,response}=input.data;
+    const challenge=await redis.getDel('eid-unlink:'+session+':'+attempt);
+    if (!challenge) throw denied();
+    await client.query('select app.lock_account(app.current_user())');
+    const {rows:[key]}=await client.query(`select id,public_key,sign_count from webauthn_credentials
+      where credential_id=$1 and user_id=app.current_user() and revoked_at is null for update`,
+      [Buffer.from(response.id,'base64url')]);
+    if (!key) throw denied();
+    const assertion=await verifyAuthenticationResponse({
+      response,expectedChallenge:challenge,expectedOrigin:origin,expectedRPID:rpID,requireUserVerification:true,
+      credential:{id:response.id,publicKey:new Uint8Array(key.public_key),counter:Number(key.sign_count)},
+    }).catch(()=>{throw denied();});
+    if (!assertion.verified) throw denied();
+    await client.query('update webauthn_credentials set sign_count=$1 where id=$2',
+      [assertion.authenticationInfo.newCounter,key.id]);
     await client.query('select app.unlink_account_eid()');
     return {linked_at:null};
   },{credential:true,write:true}));
-  if (!enabled) return;
   const provider=oidcProvider(process.env,origin);
   const credential={credential:true,write:true};
 
@@ -100,8 +132,7 @@ export function eidRoutes(app,prefix,{security,origin,redis,db}) {
     const {mode}=req.body;
     await security.publicRate(req,'eid_start',null,20);
     const session=mode==='link'?await security.run(req,async (client,[session])=>{
-      if (!(await client.query('select app.eid_passkey_session($1) as allowed',[session])).rows[0].allowed)
-        throw new Failure(403,'passkey_required');
+      await requirePasskey(client,session);
       return session;
     },{credential:true}):null;
     const state=randomToken(),verifier=randomToken(),nonce=randomToken(),browser=randomToken();

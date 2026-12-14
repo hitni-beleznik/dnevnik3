@@ -13,6 +13,8 @@ const schoolMetrics=['name','level','city',...metrics];
 const headers=['Школа','Врста школе','Општина','Ученици','Уписани часови','Планирани часови',
   'Ученици са премало оцена','Неоправдани изостанци','Закључена одељења','Одељења',
   'Испити на чекању','Примедбе без одговора'];
+const disclosure='Бројеви ученика заокружени на 5 ради заштите приватности';
+const sensitive=new Set(['pupils','under_minimum','unjustified','pending_exams']);
 const levels={primary:'Основна',secondary:'Средња',other:'Друга'};
 
 function csvCell(value) {
@@ -28,16 +30,19 @@ export function oversightRoutes(app,prefix,{security}) {
   get('/region/:region',params(['region'],filters),async (client,req,reply)=>{
     const {region}=req.params;
     const {year,term,level,city,format,script}=req.query;
-    const {rows:[result]}=await client.query('select app.regional_overview($1,$2,$3,$4,$5) as schools',[region,year,term,level,city]);
+    const {rows:[result]}=await client.query(
+      'select app.regional_overview($1,$2,$3,$4,$5) as schools,app.regional_oversight_tiles($1,$2,$3) as tiles',
+      [region,year,term,level,city]);
     if (format==='csv') {
       const t=script==='latn'?translate:value=>value;
-      const lines=[headers.map(value=>csvCell(t(value))).join(','),...result.schools.map(row=>
-        schoolMetrics.map(key=>csvCell(key==='level'?t(levels[row.level]):row[key]===null&&metrics.includes(key)?'< 5':
-          typeof row[key]==='string'?t(row[key]):row[key])).join(','))];
+      const lines=[[...headers,disclosure].map(value=>csvCell(t(value))).join(','),...result.schools.map(row=>
+        schoolMetrics.map(key=>csvCell(key==='level'?t(levels[row.level]):row.structural_zero&&row[key]===0&&sensitive.has(key)?'—':row[key]===null&&metrics.includes(key)?'< 5':
+          typeof row[key]==='string'?t(row[key]):row[key])).concat(csvCell('')).join(','))];
       return reply.type('text/csv; charset=utf-8').header('content-disposition','attachment; filename="dnevnik-region.csv"')
         .send('\uFEFF'+lines.join('\r\n'));
     }
-    return result;
+    const { schools,tiles }=result;
+    return {schools,...tiles};
   });
   get('/region/:region/school/:school',params(['region','school'],period),async (client,req)=>{
     const {region,school}=req.params;

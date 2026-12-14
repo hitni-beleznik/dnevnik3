@@ -51,7 +51,7 @@ test.describe('F16 „Нисам ја”',() => {
       expect(notified.total).toBe(2);
       await expect.poll(async () => (await mailFor(request,data.email)).map(mail => mail.subject),{ timeout:30000 })
         .toEqual(expect.arrayContaining(['Дневник3 · Пријава је пријављена као сумњива','Дневник3 · Нова пријава на ваш налог']));
-      await page.getByRole('button',{ name:'Пријави ме' }).click();
+      await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
       await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     } finally { await intruder.other.close(); }
   });
@@ -68,7 +68,7 @@ test.describe('F16 „Нисам ја”',() => {
     await expect(page.getByRole('status')).toContainText('Све пријаве су опозване. Затражите нови позив школе.');
     expect(state(guardian.parent)).toMatchObject({ sessions:0,passkeys:0,incidents:1 });
     expect(one('select count(*)::int as linked from guardians where user_id=$1',[guardian.parent]).linked).toBe(0);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('status')).toContainText('Пријава није успела.');
     // The school invites the same address again; the parent sets up a new passkey.
     const again = reinvite(data.students[0].id,guardian.email);
@@ -172,8 +172,10 @@ test.describe('F16 „Нисам ја”',() => {
     await expect(page.getByRole('status').filter({ hasText:'Промена није сачувана. Покушајте поново.' })).toBeVisible({ timeout:15000 });
     expect(state(data.teacher)).toEqual({ sessions:1,passkeys:1,incidents:0,audited:0 });
     await context.setOffline(false);
+    const accepted=page.waitForResponse(response=>response.url().endsWith('/me/security-incident')&&response.ok());
     page.once('dialog',dialog => dialog.accept());
     await page.getByRole('button',{ name:'Нисам ја' }).click();
+    await accepted;
     await expect(page.getByRole('heading',{ name:'Пријава' })).toBeVisible();
     expect(state(data.teacher)).toMatchObject({ sessions:0,passkeys:0,incidents:1 });
   });
@@ -324,7 +326,7 @@ test.describe('F16 „Нисам ја”',() => {
       const tab = await attacker.newPage();
       await authenticator(attacker,tab);
       await tab.goto(origin + '/#setup=' + stolen);
-      await tab.getByRole('button',{ name:'Пријави ме' }).click();
+      await tab.getByRole('button',{ name:'Пријави ме',exact:true }).click();
       await expect(tab.getByRole('status')).toContainText('Пријава није успела.');
     } finally { await attacker.close(); }
   });
@@ -346,7 +348,7 @@ test.describe('F16 „Нисам ја”',() => {
       { headers:{ origin,cookie:makeSession(data.coordinator,'staff').cookie },data:{ user:data.teacher,recover:true } });
     expect(recovery.status()).toBe(200);
     await page.goto(origin + '/#setup=' + (await recovery.json()).setup);
-    await page.getByRole('button',{ name:'Пријави ме' }).click();
+    await page.getByRole('button',{ name:'Пријави ме',exact:true }).click();
     await expect(page.getByRole('heading',{ name:'Моја одељења' })).toBeVisible();
     await expectOutbox(page,['applied']);
     expect(lessonsFor(data.assignment)).toMatchObject([{ topic:'Унос пре пријаве сумњиве пријаве',absences:1 }]);
