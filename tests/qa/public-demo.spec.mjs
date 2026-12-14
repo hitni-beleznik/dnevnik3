@@ -25,7 +25,7 @@ function signIn(request,origin,role,extra={},source) {
 test('the role picker and login route are off by default',async ({page,request})=>{
   test.skip(enabled);
   await page.goto('/');
-  await expect(page.getByRole('button',{name:'Пријави ме'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Пријави ме',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Пробај као'})).toHaveCount(0);
   expect((await signIn(request,staff,'teacher')).status()).toBe(404);
 });
