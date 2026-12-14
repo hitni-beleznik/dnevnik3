@@ -65,17 +65,25 @@ declare source text;
 declare query text;
 begin
   if tg_table_name='schools' and tg_op='UPDATE' then
+    -- Source classes are visible even when the worker is still publishing
+    -- their first snapshot. Queue the new region in that case as well.
     insert into app.oversight_dirty(school_id,year_id,rescan)
-      select distinct d.school_id,d.year_id,(prior.corrected_grade_counts is distinct from changed.corrected_grade_counts)
+      select changed.id,y.year_id,(prior.corrected_grade_counts is distinct from changed.corrected_grade_counts)
       from removed prior join added changed using(id)
-      join app.school_oversight_daily d on d.school_id=changed.id
+      cross join lateral (
+        select school_year_id as year_id from classes where school_id=changed.id
+        union
+        select year_id from app.school_oversight_daily where school_id=changed.id
+      ) y
       where (prior.region_id,prior.level,prior.corrected_grade_counts)
         is distinct from (changed.region_id,changed.level,changed.corrected_grade_counts);
     return null;
   elsif tg_table_name='schools' and tg_op='DELETE' then
     insert into app.oversight_dirty(school_id,year_id)
-      select distinct d.school_id,d.year_id from removed prior
-      join app.school_oversight_daily d on d.school_id=prior.id;
+      select prior.id,y.year_id from removed prior cross join lateral (
+        select year_id from app.oversight_dirty where school_id=prior.id
+        union select year_id from app.school_oversight_daily where school_id=prior.id
+      ) y;
     return null;
   end if;
   foreach source in array (case tg_op when 'INSERT' then array['added'] when 'DELETE' then array['removed']
