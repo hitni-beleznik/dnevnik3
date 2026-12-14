@@ -615,13 +615,14 @@ test.describe('eID adapter (test identity provider)',() => {
     expect(kinds).toHaveLength(1);
     expect(kinds).toEqual(['eid_linked']);
     const path='/auth/eid/link';
-    expect((await call(request,passkey,'GET',path)).body.linked_at).toBeTruthy();
+    const linkedAt=(await call(request,passkey,'GET',path)).body.linked_at;
+    expect(linkedAt).toBeTruthy();
     const next=passkeySession(data.teacher);
     expect((await call(request,next,'DELETE','/me/sessions',{mode:'one',id:passkey.session})).status).toBe(200);
-    expect((await call(request,next,'GET',path)).body.linked_at).toBeNull();
-    await eid(request,{mode:'link',who:next});
-    expect((await call(request,next,'DELETE',path)).status).toBe(200);
-    expect((await call(request,next,'GET',path)).body.linked_at).toBeNull();
+    expect((await call(request,next,'GET',path)).body.linked_at).toBe(linkedAt);
+    // Round 3 reserves removal for a fresh passkey confirmation (EID-R2/R3).
+    expect((await call(request,next,'DELETE',path)).status).toBe(403);
+    expect((await call(request,next,'GET',path)).body.linked_at).toBe(linkedAt);
   });
 });
 
