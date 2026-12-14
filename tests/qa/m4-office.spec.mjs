@@ -246,7 +246,9 @@ test('F13 PDF snapshots, duplicate serials, cancellation, and document leak chec
     }
     const {id}=await ok(desk.post('documents/issue',command));
     expect(await ok(desk.post('documents/issue',command))).toEqual({id});
-    expect((await desk.post('documents/issue',{...command,id:randomUUID()})).status).toBe(form==='attestation'?200:409);
+    const additional=await desk.post('documents/issue',{...command,id:randomUUID()});
+    expect(additional.status).toBe(form==='attestation'?200:409);
+    if (form==='attestation') files.push(['attestation-additional',additional.body.id]);
     files.push([form,id]);
     serials.push((await ok(desk.get('documents'))).documents.find(row=>row.id===id).serial_no);
   }

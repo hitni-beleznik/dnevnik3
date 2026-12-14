@@ -150,7 +150,7 @@ const { rows:[owner] } = await lease.query(
   "select pg_try_advisory_lock(hashtextextended('dnevnik3-worker',0)) as acquired");
 if (!owner.acquired) throw new Error('worker_already_running');
 
-const utils = await makeWorkerUtils({ connectionString:process.env.QUEUE_DB });
+const utils = await makeWorkerUtils({ connectionString:process.env.QUEUE_DB,maxPoolSize:1 });
 try {
   await utils.migrate();
   const { rows } = await lease.query(
@@ -161,7 +161,7 @@ try {
 }
 
 const runner = await run({
-  connectionString:process.env.QUEUE_DB,concurrency:2,pollInterval:1000,
+  connectionString:process.env.QUEUE_DB,maxPoolSize:4,concurrency:2,pollInterval:1000,
   logger:new Logger(() => (level) => {
     if (level === 'error') console.error('graphile_worker_error');
   }),

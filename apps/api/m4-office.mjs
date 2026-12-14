@@ -1,4 +1,4 @@
-import { demoRateAddress } from './public-demo.mjs';
+import { demoRateAddress } from './demo-quota.mjs';
 import { demoBuild as demo } from '../../packages/domain/build-mode.mjs';
 import { z } from 'zod';
 import { date,uuid } from '../../packages/domain/write.mjs';

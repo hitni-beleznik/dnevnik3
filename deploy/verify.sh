@@ -49,6 +49,7 @@ else
   export D3_BELGRADE_COMPACT=1
 fi
 docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres "${fixture[@]}" -f /project/seed/belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-seed.log"
+docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/tests/schema/oversight-audit.sql 2>&1 | tee "$VERIFY_OUTPUT/oversight-audit.log"
 docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-belgrade.sql | tee "$VERIFY_OUTPUT/belgrade-benchmark.log"
 docker compose exec -T pg-primary psql -X -v ON_ERROR_STOP=1 -U postgres -f /project/seed/benchmark-oversight-change.sql 2>&1 | tee "$VERIFY_OUTPUT/oversight-change.log"
 node seed/benchmark-belgrade.mjs | tee "$VERIFY_OUTPUT/belgrade-http.log"

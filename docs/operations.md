@@ -118,14 +118,17 @@ number of distinct pupils behind the event count. A structural zero is shown
 as a dash. Every suppressed cell is shown as „скривено” or „skriveno” in the
 selected script.
 
-When exactly one region's cell is suppressed, suppress the same cell in the
-smallest eligible region with at least five pupils. If there is no eligible
-region, suppress the national total. Regional pupil, absence and exam counts
-apply secondary suppression to school rows. For pupils under the minimum this
-applies when the only suppressed count is one through four. The partner is the
-smallest school with at least five pupils and a visible nonzero cell. If there
-is no partner, the regional total is suppressed. Filters select rows after suppression. The tiles cover the whole
-region. Directors and class teachers retain their exact school-level views.
+Regional and Ministry tables use the same column admission and audit.
+A column with suppressed values can publish its total only if at least
+two suppressed cells hide five or more combined counts. When necessary, secondary suppression chooses the
+smallest eligible count of at least five. A total is withheld if the
+remaining published values can narrow a protected small cell. Tables do not
+publish sums across unlike measures. CSV and filters project the same
+suppression decisions for the whole region. A national view also withholds
+regional figures already withheld for a user who can read that region,
+and hides the corresponding national total.
+The verify gate exercises randomized tables and the Belgrade fixture.
+Non-production publishing asserts the released bounds at runtime.
 
 The organizer accepted a residual disclosure at rounding boundaries. A true
 change from 13 to 12 between terms can be seen as a change from 15 to 10.
@@ -143,45 +146,38 @@ to generate a full term.
 
 ## Memory budget
 
-Production, QA, verify and the public demo inherit their PostgreSQL settings
-from the same Compose definition. Both primary and standby use a 2,048 MiB
-cgroup limit, with 64 MiB of shared buffers. PgBouncer allows 24 server
-connections per database and six per user pool. It retires backends between
-transactions after 120 seconds of lifetime or 45 seconds of idleness.
+Production, QA, verify and public demo share a **2,560 MiB** PostgreSQL
+container limit and 64 MiB of shared buffers. PgBouncer admits up to 15
+server connections per database and three per user pool. Idle
+connections expire after 45 seconds. The lifetime remains 120 seconds.
 
-Register exports, JISP archive reads and PDF batch data assembly share one
-transaction-scoped PostgreSQL advisory lock across schools and API instances.
-The lock is acquired before building the bulk data and released on commit or
-rollback. A competing operation receives
-HTTP 503 with `Retry-After` and can be retried after the current operation
-finishes. Issued PDFs are still rendered asynchronously by the existing
-worker.
+Each school can run one register export, archive read or class PDF assembly
+at a time. Two database-wide transaction slots cap total concurrency. A
+request waits for at most nine seconds before HTTP 503 with `Retry-After`.
+Rendering of individual PDFs still happens asynchronously.
 
-The budget is `shared_buffers + (one export peak + 23 × steady backend peak)
-× 1.5 + 128 MiB`, rounded up to a multiple of 256 MiB.
-Sample private anonymous resident memory (`RssAnon` in `/proc/<pid>/status`)
-during a representative load so the measurement excludes the shared buffers
-counted separately in the formula. Include active queries and aged pooled
-connections. Logging a backend's PostgreSQL memory contexts helps explain
-retention but does not measure all its resident memory. The old mobile shard
-retained 42.4 MiB in an idle staff backend's memory contexts and 51.6 MiB of
-proportionally attributed anonymous memory after about 40 minutes.
+Use 170 MiB for each of the two active export backends and 43 MiB for the
+other 13 pooled backends, including retained memory after a large export.
+The export peak was 173,952 KiB of private anonymous RSS; the prior full
+QA sampled 43 MiB retained while later cases ran. End-of-run idle samples
+were around 19 MiB.
 
-Repeated F05, S35-R6 and JSP-E9 cases sampled an active staff backend at
-173,952 KiB (169.875 MiB). JSP-E9 exports 1,500 pupils and 15 subjects. A
-single cold export peaked at 52,540 KiB, so use the higher repeated-workload
-sample, rounded up to 170 MiB. In the full QA with the previous budget,
-desktop and mobile primary cgroups peaked at 1,073.7 and 978.4 MiB. The
-desktop backend retained 43.0 MiB of anonymous memory after export while
-later cases were running. Use 43 MiB for the other pooled backends to cover
-this retained memory. The post-run desktop and mobile maxima of 18.8 and
-18.6 MiB are idle end-of-run samples.
+Reserve 12 direct connections at 24 MiB each. That covers four Graphile
+pool connections, its lease, the queue scheduler, the import backend,
+the watchdog, two replication or backup connections and two operational
+connections for migrations and probes. The migration utility has its own
+one-connection startup pool and releases it before the Graphile pool starts.
+PostgreSQL has a 32-connection cap. The maintenance budget is 32 MiB for one
+manual maintenance operation plus two autovacuum workers at 16 MiB each.
+The public demo's 384 MiB database tmpfs is included in every environment's
+budget so they can share the same limit. The public demo CPU sum stays at
+two cores.
 
-The calculation is `64 + 170 × 1.5 + 23 × 43 × 1.5 + 128 = 1,930.5 MiB`,
-rounded up to 2,048 MiB. The 50% margin covers sampling gaps and workload
-variation. Recalculate the limit when changing the database workload or the
-pool. The public demo keeps the shared memory budget and its separate
-2-core aggregate CPU limit.
+The formula is `64 + (2 × 170 + 13 × 43 + 12 × 24) × 1.5 + 32 + 2 × 16
++ 128 + 384 = 2,420.5 MiB`, rounded up to 2,560 MiB. The 128 MiB term covers
+server overhead, and the 50 percent margin allows variation in backend
+memory. The smaller pools and explicit maintenance settings keep the budget
+near the previous limit while covering the direct connections.
 
 JIT stays disabled for transactional work. Around F05 the original
 `app.readable_pupils()` query used a sequential scan to return two rows and

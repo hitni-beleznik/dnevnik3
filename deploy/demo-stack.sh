@@ -33,7 +33,7 @@ if [[ $1 =~ ^(up|reset)$ && ( $PUBLIC_ORIGIN == https://* || $PARENT_ORIGIN == h
 fi
 # All visitor state is disposable. Docker local volumes enforce these limits
 # at the filesystem, including for PDFs persisted inside PostgreSQL.
-export D3_DEMO_DATABASE_SIZE=1g D3_DEMO_AUX_SIZE=64m D3_DEMO_MAIL_SIZE=64m
+export D3_DEMO_DATABASE_SIZE=384m D3_DEMO_AUX_SIZE=64m D3_DEMO_MAIL_SIZE=64m
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 project="dnevnik3-public-$D3_RUN_ID"
 export D3_PUBLIC_DEMO=1 D3_BUILD=demo D3_ARCHIVE_MODE=off DEMO_TEST_PUSH=

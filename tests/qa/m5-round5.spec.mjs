@@ -63,7 +63,7 @@ test('BUG-107 the oversight job recovers within a minute of losing the primary',
   }
 });
 
-test('bulk register export and PDF batches share one database slot',async ({ request }) => {
+test('bulk register exports and PDF batches share the database slots',async ({ request }) => {
   const exportSchool=seedTeacher({ pupils:[] });
   const pdfSchool=seedTeacher({ pupils:[] });
   const exported=office(request,seedRole(exportSchool.school,'secretary'),scopeOf(exportSchool));
@@ -74,7 +74,7 @@ test('bulk register export and PDF batches share one database slot',async ({ req
   const label='qa-bulk-export-'+randomUUID();
   const holder=spawn('docker',['compose','exec','-T','-e','PGAPPNAME='+label,'pg-primary',
     'psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-c',
-    "begin; select pg_advisory_xact_lock(hashtextextended('dnevnik3-heavy-export',0)); select pg_sleep(30)"],
+    "begin; select pg_advisory_xact_lock(hashtextextended('dnevnik3-heavy-export-slot:'||slot,0)) from generate_series(1,2) slot; select pg_sleep(30)"],
     {stdio:'ignore'});
 
   try {
@@ -90,7 +90,7 @@ test('bulk register export and PDF batches share one database slot',async ({ req
     holder.kill();
   }
   await expect.poll(()=>one(`select pg_try_advisory_xact_lock(
-    hashtextextended('dnevnik3-heavy-export',0)) as available`).available).toBe(true);
+    hashtextextended('dnevnik3-heavy-export-slot:1',0)) as available`).available).toBe(true);
   expect((await exported.get('jisp')).status).toBe(200);
   expect((await issue()).status).toBe(200);
 });

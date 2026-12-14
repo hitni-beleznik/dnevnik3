@@ -20,7 +20,13 @@ x-postgres: &postgres
     - -c
     - log_error_verbosity=terse
     - -c
-    - max_connections=75
+    - max_connections=32
+    - -c
+    - autovacuum_max_workers=2
+    - -c
+    - autovacuum_work_mem=16MB
+    - -c
+    - maintenance_work_mem=32MB
     - -c
     - shared_buffers=64MB
     - -c
@@ -36,7 +42,7 @@ x-postgres: &postgres
     - -c
     - "archive_command=test -f /backups/wal/%f || (cp %p /backups/wal/%f.tmp && mv /backups/wal/%f.tmp /backups/wal/%f)"
   # See the measured PostgreSQL budget in docs/operations.md.
-  mem_limit: 2048m
+  mem_limit: 2560m
   networks: [data]
   healthcheck:
     test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]

@@ -80,7 +80,7 @@ function perCell(visible,hiddenCount,tile) {
 }
 
 test.describe('Disclosure rule, round 5',() => {
-  test.fail('R5-D1 two hidden 1–4 cells and no partner: the tile pins both [BUG-111]',async ({ request },info) => {
+  test('R5-D1 two hidden 1–4 cells and no partner: the tile pins both [BUG-111]',async ({ request },info) => {
     // Two schools of 20, four pupils under the minimum each. Both cells are hidden for being 1–4 (20 pupils are
     // published, so it is not the complement rule). The tile is 8, which reads 10, i.e. 8–12. Two cells of 1–4
     // add up to at most 8, so both are exactly 4.
@@ -98,7 +98,7 @@ test.describe('Disclosure rule, round 5',() => {
     for (const cell of left) expect(cell.length,'values of a hidden cell the reader cannot rule out: ' + JSON.stringify(left)).toBeGreaterThan(1);
   });
 
-  test.fail('R5-D2 one row of 5 and two hidden cells of 1: the tile of 5 pins both [BUG-111]',async ({ request },info) => {
+  test('R5-D2 one row of 5 and two hidden cells of 1: the tile of 5 pins both [BUG-111]',async ({ request },info) => {
     // A school of 12 with 5 under the minimum reads 5 (true 5–7). Two schools of 20 with one under the minimum each
     // are hidden. The tile is 7, which reads 5 (true 3–7). 5 + 1 + 1 = 7 is the only way to reach it.
     const year = ownYear(offset());
@@ -117,7 +117,7 @@ test.describe('Disclosure rule, round 5',() => {
     for (const cell of left) expect(cell.length,'values of a hidden cell the reader cannot rule out: ' + JSON.stringify(left)).toBeGreaterThan(1);
   });
 
-  test.fail('R5-D3 two schools of four pupils: the pupils tile pins both [BUG-111]',async ({ request },info) => {
+  test('R5-D3 two schools of four pupils: the pupils tile pins both [BUG-111]',async ({ request },info) => {
     const year = ownYear(offset());
     const region = newRegion();
     const a = schoolInYear(region,year,0,4), b = schoolInYear(region,year,0,4);
@@ -130,13 +130,26 @@ test.describe('Disclosure rule, round 5',() => {
     info.annotations.push({ type:'feasible',description:JSON.stringify(left) });
     for (const cell of left) expect(cell.length,'values of a hidden cell the reader cannot rule out: ' + JSON.stringify(left)).toBeGreaterThan(1);
   });
+
+  test('R5-D4 two hidden Ministry pupil cells cannot be derived from the national tile',async ({ request }) => {
+    const year = ownYear(offset());
+    const a = newRegion(), b = newRegion();
+    schoolInYear(a,year,0,4);
+    schoolInYear(b,year,0,4);
+    await drained();
+    const body = await national(request,account('ministry'),year);
+    const cell = region => body.regions.find(row=>row.id===region).metrics.pupils;
+    expect([cell(a),cell(b)]).toEqual([null,null]);
+    expect(body.total.pupils).toBeNull();
+  });
+
 });
 
 import { YEAR } from './support/qa.mjs';
 import { office,seedRole,scopeOf } from './support/m3.mjs';
 
 test.describe('Heavy export slot, round 5',() => {
-  test.fail('R5-X1 one secretary exporting in a loop does not keep every other school out of its exports [BUG-113]',async ({ request },info) => {
+  test('R5-X1 one secretary exporting in a loop does not keep every other school out of its exports [BUG-113]',async ({ request },info) => {
     test.skip(info.project.name !== 'desktop','one measurement');
     test.setTimeout(180000);
     // School A: 600 pupils, 15 subjects (the shape of JSP-E9, smaller). School B: an ordinary small school.
@@ -189,7 +202,7 @@ test('R5-X2 the JISP screen explains a busy export slot in Serbian',async ({ pag
   sqlMany([["insert into memberships(school_id,user_id,role) values($1,$2,'secretary')",[data.school,data.director]]]);
   const label = 'rv5-slot-' + randomUUID();
   const holder = spawn('docker',['compose','exec','-T','-e','PGAPPNAME=' + label,'pg-primary','psql','-X','-U','postgres','-c',
-    "begin; select pg_advisory_xact_lock(hashtextextended('dnevnik3-heavy-export',0)); select pg_sleep(60)"],{ stdio:'ignore' });
+    `begin; select pg_advisory_xact_lock(hashtextextended('dnevnik3-heavy-export-school:${data.school}',0)); select pg_sleep(60)`],{ stdio:'ignore' });
   try {
     await expect.poll(() => one("select exists(select from pg_stat_activity where application_name=$1 and wait_event='PgSleep') as held",[label]).held).toBe(true);
     await authenticator(context,page);

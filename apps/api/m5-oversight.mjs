@@ -1,3 +1,4 @@
+import { demoBuild } from '../../packages/domain/build-mode.mjs';
 import { z } from 'zod';
 import { uuid } from '../../packages/domain/write.mjs';
 import { body,noInput,params,query } from './routes.mjs';
@@ -27,7 +28,10 @@ export function oversightRoutes(app,prefix,{security}) {
   const base=prefix+'/oversight';
   const get=(path,schema,work)=>app.get(base+path,schema,(req,reply)=>security.run(req,client=>work(client,req,reply)));
   get('',noInput,async client=>(await client.query('select app.oversight_context() as context')).rows[0].context);
+  const audit = client => demoBuild
+    ? client.query("select set_config('app.audit_oversight','on',true)") : undefined;
   get('/region/:region',params(['region'],filters),async (client,req,reply)=>{
+    await audit(client);
     const {region}=req.params;
     const {year,term,level,city,format,script}=req.query;
     const {rows:[result]}=await client.query(
@@ -50,8 +54,10 @@ export function oversightRoutes(app,prefix,{security}) {
     const {rows}=await client.query('select * from app.regional_inspections($1,$2,$3,$4)',[region,year,term,school]);
     return {remarks:rows};
   });
-  get('/national',query(period),async (client,req)=>
-    (await client.query('select app.national_overview($1,$2) as overview',[req.query.year,req.query.term])).rows[0].overview);
+  get('/national',query(period),async (client,req)=>{
+    await audit(client);
+    return (await client.query('select app.national_overview($1,$2) as overview',[req.query.year,req.query.term])).rows[0].overview;
+  });
   get('/calendar',query(z.strictObject({year:uuid})),async (client,{query:{year}})=>{
     if (!(await client.query("select app.has_role(null,'ministry') as allowed")).rows[0].allowed)
       throw new Failure(403,'permission_denied');

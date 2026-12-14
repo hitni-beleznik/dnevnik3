@@ -51,8 +51,9 @@ connection for writes. Visitors using the same role share a synthetic
 identity and can see changes within the demo school until reset. Public demo
 writes are limited to that school. Across both planes, each address can hold
 three live sessions and make 120 read and 120 write requests per minute. The
-deployment allows 600 writes per minute globally, counting operations
-individually in a sync batch. IPv6 addresses share these address limits within
+deployment allows 600 committed writes per minute across both planes and 60 per address.
+Only applied, newly processed sync operations count. Sign-ins have their
+own limit of ten attempts per address each minute. IPv6 addresses share these address limits within
 their /64. Visitor text is replaced with a
 fixed Serbian example. Pupil enrolment, departure and transfers, name changes,
 uploads, account-security actions and national publishing are disabled.
@@ -60,7 +61,7 @@ uploads, account-security actions and national publishing are disabled.
 Only individual documents may be issued. The queue holds at most five waiting
 documents per session, ten per address and 50 globally. CPU limits total two
 cores across all services. Each service also has a container memory limit. Rendered PDFs live in the primary
-database, which is limited to 1 GiB. The standby has a separate 1 GiB limit.
+database, which is limited to 384 MiB. The standby has a separate 384 MiB limit.
 The renderer has 128 MiB of temporary storage and 128 MiB of shared memory.
 Uploads are disabled. The Mailpit database is limited to 64 MiB and 250
 messages. Valkey, backups, health keys and attestations each have a separate
